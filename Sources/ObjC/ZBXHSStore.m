@@ -193,9 +193,239 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
     return d;
 }
 
+static const NSUInteger kXHSMaxModelLength = 0x41;
+
+static NSArray *XHSUnarchiveArray(NSData *data) {
+    if (![data isKindOfClass:NSData.class] || !data.length) return nil;
+    id obj = nil;
+    @try {
+        NSSet *classes = [NSSet setWithObjects:NSArray.class, NSMutableArray.class, NSString.class, nil];
+        obj = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:nil];
+    } @catch (__unused NSException *e) { obj = nil; }
+    if (![obj isKindOfClass:NSArray.class]) {
+        @try { obj = [NSKeyedUnarchiver unarchiveObjectWithData:data]; } @catch (__unused NSException *e) { obj = nil; }
+    }
+    return [obj isKindOfClass:NSArray.class] ? obj : nil;
+}
+
+/// 当前机型在折叠数组中的匹配前缀（与 applyMode 写入的值保持一致）。
+static NSString *XHSFoldPrefix(NSDictionary *profile, NSString *ident, NSString **outModelName) {
+    NSDictionary *modelNames = [profile[@"deviceModelNames"] isKindOfClass:NSDictionary.class] ? profile[@"deviceModelNames"] : nil;
+    NSString *modelName = [modelNames[ident] isKindOfClass:NSString.class] ? modelNames[ident] : nil;
+    if (outModelName) *outModelName = modelName;
+    NSString *prefix = modelName;
+    if (!prefix.length) {
+        for (NSString *family in @[@"iPhone", @"iPad", @"iPod"]) {
+            if ([ident hasPrefix:family]) { prefix = family; break; }
+        }
+        if (!prefix.length) prefix = @"iPhone";
+    }
+    return prefix;
+}
+
+/// 机型数组里是否存在能让当前机型命中 isFoldable 的条目。
+/// 过滤机型数组：保留合法、去重后的字符串条目；excludePrefix 非空时移除会让当前机型命中折叠判定的条目。
+static NSMutableArray<NSString *> *XHSFilteredModelList(NSArray *items, NSString *excludePrefix) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    if (![items isKindOfClass:NSArray.class]) return out;
+    for (id item in items) {
+        if (![item isKindOfClass:NSString.class]) continue;
+        NSString *s = (NSString *)item;
+        if (s.length == 0 || s.length >= kXHSMaxModelLength) continue;
+        if (excludePrefix.length && [excludePrefix hasPrefix:s]) continue;
+        if (![out containsObject:s]) [out addObject:s];
+    }
+    return out;
+}
+
+static BOOL XHSModelArrayMatches(NSArray *array, NSString *foldPrefix) {
+    if (![array isKindOfClass:NSArray.class] || !foldPrefix.length) return NO;
+    for (id item in array) {
+        if (![item isKindOfClass:NSString.class]) continue;
+        NSString *s = (NSString *)item;
+        if (s.length && [foldPrefix hasPrefix:s]) return YES;
+    }
+    return NO;
+}
+
+/// 根据 representation JSON 与 MMKV 的实际内容判断玻璃是否生效，并给出各项明细。
+static BOOL XHSEvaluateEnabled(NSDictionary *rep, NSDictionary *mmkv, NSDictionary *profile,
+                               NSString *foldPrefix,
+                               BOOL *jsonMaster, BOOL *jsonModel, BOOL *mmkvMaster, BOOL *mmkvModel) {
+    // 主开关：缺省时按应用默认值 true 处理
+    BOOL jm = YES;
+    id rv = rep[@"ios_liquid_glass_enable"];
+    if (rv != nil) {
+        if ([rv isKindOfClass:NSNumber.class]) jm = [rv boolValue];
+        else if ([rv isKindOfClass:NSString.class]) jm = [rv caseInsensitiveCompare:@"true"] == NSOrderedSame || [rv isEqualToString:@"1"];
+        else jm = NO;
+    }
+    NSString *modelKey = [profile[@"modelKey"] isKindOfClass:NSString.class] ? profile[@"modelKey"] : nil;
+    BOOL jModel = modelKey.length && XHSModelArrayMatches(rep[modelKey], foldPrefix);
+
+    BOOL mm = YES;
+    NSData *mv = mmkv[@"ios_liquid_glass_enable"];
+    if ([mv isKindOfClass:NSData.class]) {
+        if (mv.length >= 1) { const uint8_t *b = mv.bytes; mm = b[0] != 0; }
+        else mm = NO;
+    }
+    NSArray *mmkvArr = modelKey.length ? XHSUnarchiveArray(mmkv[modelKey]) : nil;
+    BOOL mModel = XHSModelArrayMatches(mmkvArr, foldPrefix);
+
+    if (jsonMaster) *jsonMaster = jm;
+    if (jsonModel) *jsonModel = jModel;
+    if (mmkvMaster) *mmkvMaster = mm;
+    if (mmkvModel) *mmkvModel = mModel;
+    return jm && mm && jModel && mModel;
+}
+
 #pragma mark - 实现
 
 @implementation ZBXHSStore
+
+static NSString *XHSStatePath(void) {
+    return [ZBBackupDir(@"XHS") stringByAppendingPathComponent:@"state.plist"];
+}
+
+/// 备份属于另一次安装（小红书被卸载重装或容器 UUID 变化）时，把过期备份改名留存，避免继续误用。
+static void XHSArchiveStaleState(NSMutableString *log) {
+    NSString *statePath = XHSStatePath();
+    if (!ZBFileExists(statePath)) return;
+    NSString *archived = [ZBBackupDir(@"XHS") stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"state.old-%@.plist", ZBTimestamp()]];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm removeItemAtPath:archived error:nil];
+    NSError *err = nil;
+    if ([fm moveItemAtPath:statePath toPath:archived error:&err]) {
+        [log appendFormat:@"旧原始备份属于另一次安装，已归档为 %@\n", archived.lastPathComponent];
+    } else {
+        [log appendFormat:@"旧原始备份归档失败：%@\n", err.localizedDescription ?: @"未知错误"];
+    }
+}
+
+/// 三份配置文件路径（representation JSON / MMKV 数据 / MMKV 校验）。
+static void XHSConfigPaths(NSString *container, NSString **repOut, NSString **mmkvOut, NSString **crcOut) {
+    NSString *rep = [container stringByAppendingPathComponent:kXHSRepRel];
+    NSString *mmkv = [container stringByAppendingPathComponent:kXHSMMKVRel];
+    NSString *crc = [mmkv stringByAppendingString:@".crc"];
+    if (repOut) *repOut = rep;
+    if (mmkvOut) *mmkvOut = mmkv;
+    if (crcOut) *crcOut = crc;
+}
+
+/// 定位小红书容器并预先对配置目录申请沙盒访问；找不到返回 nil。
+static NSString *XHSContainerWithGrant(NSMutableString *log) {
+    ZBBackend *be = [ZBBackend shared];
+    NSString *container = [be containerForBundle:kXHSBundle log:log];
+    if (!container) return nil;
+    NSString *rep = nil, *mmkv = nil;
+    XHSConfigPaths(container, &rep, &mmkv, NULL);
+    [be grantAccess:rep.stringByDeletingLastPathComponent];
+    [be grantAccess:mmkv.stringByDeletingLastPathComponent];
+    return container;
+}
+
+/// 读取并解析三份配置。成功返回 YES；失败时 errorOut 给出可直接展示的原因。
+static BOOL XHSLoadConfig(NSString *container, NSMutableString *log,
+                          NSData **repRawOut, NSData **mmkvRawOut, NSData **crcRawOut,
+                          NSMutableDictionary **repOut, NSMutableDictionary **mmkvOut,
+                          NSString **errorOut) {
+    NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
+    XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
+    NSData *repRaw = ZBReadData(repPath, nil);
+    NSData *mmkvRaw = ZBReadData(mmkvPath, nil);
+    NSData *crcRaw = ZBReadData(crcPath, nil);
+    if (!repRaw || !mmkvRaw || !crcRaw) {
+        *errorOut = @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试";
+        return NO;
+    }
+    id repObj = [NSJSONSerialization JSONObjectWithData:repRaw options:0 error:nil];
+    if (![repObj isKindOfClass:NSDictionary.class]) {
+        *errorOut = @"小红书配置 JSON 结构不符合已验证格式";
+        return NO;
+    }
+    NSMutableDictionary *mmkv = nil;
+    NSString *err = nil;
+    if (!RGMMKVDecode(mmkvRaw, crcRaw, &mmkv, &err)) {
+        [log appendFormat:@"MMKV 解析失败：%@\n", err ?: @"未知"];
+        *errorOut = err ?: @"小红书 MMKV 配置无法解析";
+        return NO;
+    }
+    *repRawOut = repRaw;
+    *mmkvRawOut = mmkvRaw;
+    *crcRawOut = crcRaw;
+    *repOut = [(NSDictionary *)repObj mutableCopy];
+    *mmkvOut = mmkv;
+    return YES;
+}
+
+/// 把修改后的 JSON / MMKV 编码成落盘字节（MMKV 编码自带往返校验）。失败时 errorOut 为提示。
+static BOOL XHSEncodeConfig(NSMutableDictionary *rep, NSDictionary<NSString *, NSData *> *mmkv,
+                            NSData *mmkvRaw, NSData *crcRaw, NSMutableString *log,
+                            NSData **newRepOut, NSData **newMmkvOut, NSData **newCrcOut,
+                            NSString **errorOut) {
+    NSError *jsonErr = nil;
+    NSData *newRep = [NSJSONSerialization dataWithJSONObject:rep options:0 error:&jsonErr];
+    if (!newRep) {
+        [log appendFormat:@"JSON 编码失败：%@\n", ZBErrText(jsonErr)];
+        *errorOut = @"小红书配置 JSON 无法编码，未进行修改";
+        return NO;
+    }
+    NSData *newMmkv = nil, *newCrc = nil;
+    NSString *err = nil;
+    if (!RGMMKVEncode(mmkv, mmkvRaw, crcRaw, &newMmkv, &newCrc, &err)) {
+        [log appendFormat:@"MMKV 编码失败：%@\n", err ?: @"未知"];
+        *errorOut = err ?: @"小红书 MMKV 写入前往返校验失败";
+        return NO;
+    }
+    *newRepOut = newRep;
+    *newMmkvOut = newMmkv;
+    *newCrcOut = newCrc;
+    return YES;
+}
+
+static void XHSRestoreFiles(NSString *repPath, NSString *mmkvPath, NSString *crcPath,
+                            NSData *repRaw, NSData *mmkvRaw, NSData *crcRaw) {
+    ZBWritePreserve(repPath, repRaw, nil);
+    ZBWritePreserve(mmkvPath, mmkvRaw, nil);
+    ZBWritePreserve(crcPath, crcRaw, nil);
+}
+
+typedef NS_ENUM(NSInteger, XHSCommitStatus) {
+    XHSCommitOK = 0,
+    XHSCommitWriteFailed,   ///< 写入或回读字节校验失败（已回滚）
+    XHSCommitNotEffective,  ///< 已写入但重新解析后玻璃未生效（已回滚）
+};
+
+/// 写入三份文件 → 回读字节校验 → 重新解析做语义校验（开关与折叠机型命中）；任一失败回滚到原始字节。
+static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NSString *crcPath,
+                                       NSData *repRaw, NSData *mmkvRaw, NSData *crcRaw,
+                                       NSData *newRep, NSData *newMmkv, NSData *newCrc,
+                                       NSDictionary *profile, NSString *foldPrefix) {
+    BOOL ok = ZBWritePreserve(repPath, newRep, nil)
+           && ZBWritePreserve(mmkvPath, newMmkv, nil)
+           && ZBWritePreserve(crcPath, newCrc, nil);
+    BOOL verify = ok
+        && [ZBReadData(repPath, nil) isEqualToData:newRep]
+        && [ZBReadData(mmkvPath, nil) isEqualToData:newMmkv]
+        && [ZBReadData(crcPath, nil) isEqualToData:newCrc];
+    if (!verify) {
+        XHSRestoreFiles(repPath, mmkvPath, crcPath, repRaw, mmkvRaw, crcRaw);
+        return XHSCommitWriteFailed;
+    }
+    // 写入后语义校验：重新解析落盘内容，确认开关与折叠机型确实命中。
+    id writtenRep = [NSJSONSerialization JSONObjectWithData:newRep options:0 error:nil];
+    NSMutableDictionary *writtenMmkv = nil;
+    BOOL effective = NO;
+    if ([writtenRep isKindOfClass:NSDictionary.class] && RGMMKVDecode(newMmkv, newCrc, &writtenMmkv, nil)) {
+        effective = XHSEvaluateEnabled(writtenRep, writtenMmkv, profile, foldPrefix, NULL, NULL, NULL, NULL);
+    }
+    if (!effective) {
+        XHSRestoreFiles(repPath, mmkvPath, crcPath, repRaw, mmkvRaw, crcRaw);
+        return XHSCommitNotEffective;
+    }
+    return XHSCommitOK;
+}
 
 + (nullable NSDictionary *)profileForMode:(NSInteger)mode {
     NSString *name = (mode == 1) ? @"XHS-phone-profile" : @"XHS-activation-profile";
@@ -208,14 +438,10 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
 
 + (ZBResult *)inspectWithLog:(NSMutableString *)log {
     [log appendString:@"正在定位小红书数据目录…\n"];
-    ZBBackend *be = [ZBBackend shared];
-    NSString *container = [be containerForBundle:kXHSBundle log:log];
+    NSString *container = XHSContainerWithGrant(log);
     if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files"]];
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/KVPairs/specialCharacter"]];
-    NSString *repPath = [container stringByAppendingPathComponent:kXHSRepRel];
-    NSString *mmkvPath = [container stringByAppendingPathComponent:kXHSMMKVRel];
-    NSString *crcPath = [mmkvPath stringByAppendingString:@".crc"];
+    NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
+    XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
     [log appendFormat:@"配置 JSON：%@\n", ZBFileExists(repPath) ? @"存在" : @"缺失"];
     [log appendFormat:@"MMKV：%@ / 校验：%@\n", ZBFileExists(mmkvPath) ? @"存在" : @"缺失", ZBFileExists(crcPath) ? @"存在" : @"缺失"];
     NSDictionary *rep = nil;
@@ -234,13 +460,44 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
     else [log appendFormat:@"MMKV 解析失败：%@\n", err ?: @"文件缺失"];
     BOOL hasBackup = ZBFileExists([ZBBackupDir(@"XHS") stringByAppendingPathComponent:@"state.plist"]);
     [log appendFormat:@"原始备份：%@\n", hasBackup ? @"存在" : @"无"];
-    return ZBRes((rep != nil) && decoded, (rep && decoded) ? @"小红书配置可读" : @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试",
-                 log, @{
-                     @"container": container,
-                     @"jsonReadable": @(rep != nil),
-                     @"mmkvReadable": @(decoded),
-                     @"canRestore": @(hasBackup),
-                 });
+
+    // 真实状态校验：实际读取 JSON / MMKV 来判断玻璃是否生效，而不是只看本工具保存的开关偏好。
+    BOOL on = NO;
+    BOOL expectedOn = [NSUserDefaults.standardUserDefaults boolForKey:@"ZBEnabled_xhs"];
+    NSString *ident = XHSDeviceIdentifier();
+    NSDictionary *profile = [self profileForMode:1] ?: [self profileForMode:0];
+    if (rep && decoded && profile) {
+        NSString *modelName = nil;
+        NSString *foldPrefix = XHSFoldPrefix(profile, ident, &modelName);
+        BOOL jm = NO, jModel = NO, mm = NO, mModel = NO;
+        on = XHSEvaluateEnabled(rep, mmkv, profile, foldPrefix, &jm, &jModel, &mm, &mModel);
+        [log appendFormat:@"当前机型：%@（匹配前缀 %@）\n", modelName ?: ident, foldPrefix];
+        [log appendFormat:@"实际状态：JSON 主开关=%@ 机型命中=%@；MMKV 主开关=%@ 机型命中=%@\n",
+            jm ? @"开" : @"关", jModel ? @"是" : @"否", mm ? @"开" : @"关", mModel ? @"是" : @"否"];
+        [log appendFormat:@"结论：%@\n", on ? @"液态玻璃已生效" : @"液态玻璃未生效"];
+        if (expectedOn && !on) {
+            [log appendString:@"回写检测：本工具上次记录为已开启，但小红书当前配置未生效——配置可能已被小红书写回、或来自另一次安装\n"];
+        }
+    }
+    NSMutableDictionary *info = [@{
+        @"container": container,
+        @"jsonReadable": @(rep != nil),
+        @"mmkvReadable": @(decoded),
+        @"canRestore": @(hasBackup),
+    } mutableCopy];
+    if (profile && rep && decoded) {
+        info[@"enabled"] = @(on);
+        info[@"rewritten"] = @(expectedOn && !on);
+    }
+    NSString *message;
+    if (!rep || !decoded) {
+        message = @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试";
+    } else if (on) {
+        message = @"小红书液态玻璃已开启";
+    } else {
+        message = expectedOn ? @"小红书当前未开启：配置可能已被小红书写回，可重新开启" : @"小红书液态玻璃未开启";
+    }
+    return ZBRes((rep != nil) && decoded, message, log, info);
 }
 
 + (ZBResult *)applyMode:(NSInteger)mode log:(NSMutableString *)log {
@@ -250,51 +507,28 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
     NSDictionary *booleans = [profile[@"booleans"] isKindOfClass:NSDictionary.class] ? profile[@"booleans"] : nil;
     NSString *modelKey = [profile[@"modelKey"] isKindOfClass:NSString.class] ? profile[@"modelKey"] : nil;
     NSString *cacheKey = [profile[@"cacheKey"] isKindOfClass:NSString.class] ? profile[@"cacheKey"] : nil;
-    NSDictionary *modelNames = [profile[@"deviceModelNames"] isKindOfClass:NSDictionary.class] ? profile[@"deviceModelNames"] : nil;
     if (!booleans.count || !modelKey.length || !cacheKey.length) {
         return ZBRes(NO, @"小红书模式配置结构不符合已验证格式", log, @{});
     }
 
-    ZBBackend *be = [ZBBackend shared];
-    NSString *container = [be containerForBundle:kXHSBundle log:log];
+    NSString *container = XHSContainerWithGrant(log);
     if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files"]];
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/KVPairs/specialCharacter"]];
-
-    NSString *repPath = [container stringByAppendingPathComponent:kXHSRepRel];
-    NSString *mmkvPath = [container stringByAppendingPathComponent:kXHSMMKVRel];
-    NSString *crcPath = [mmkvPath stringByAppendingString:@".crc"];
-    NSData *repRaw = ZBReadData(repPath, nil);
-    NSData *mmkvRaw = ZBReadData(mmkvPath, nil);
-    NSData *crcRaw = ZBReadData(crcPath, nil);
-    if (!repRaw || !mmkvRaw || !crcRaw) {
-        return ZBRes(NO, @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试", log, @{});
-    }
-    NSError *jsonErr = nil;
-    id repObj = [NSJSONSerialization JSONObjectWithData:repRaw options:0 error:&jsonErr];
-    if (![repObj isKindOfClass:NSDictionary.class]) {
-        return ZBRes(NO, @"小红书配置 JSON 结构不符合已验证格式", log, @{});
-    }
-    NSMutableDictionary *rep = [(NSDictionary *)repObj mutableCopy];
-
-    NSMutableDictionary<NSString *, NSData *> *mmkv = nil;
-    NSString *err = nil;
-    if (!RGMMKVDecode(mmkvRaw, crcRaw, &mmkv, &err)) {
-        [log appendFormat:@"MMKV 解析失败：%@\n", err ?: @"未知"];
-        return ZBRes(NO, err ?: @"小红书 MMKV 配置无法解析", log, @{});
+    NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
+    XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
+    NSData *repRaw = nil, *mmkvRaw = nil, *crcRaw = nil;
+    NSMutableDictionary *rep = nil, *mmkv = nil;
+    NSString *loadErr = nil;
+    if (!XHSLoadConfig(container, log, &repRaw, &mmkvRaw, &crcRaw, &rep, &mmkv, &loadErr)) {
+        return ZBRes(NO, loadErr, log, @{});
     }
 
     // 当前机型名称（hw.model → 9.59.1 identifierTransform 表）
     NSString *ident = XHSDeviceIdentifier();
-    NSString *modelName = [modelNames[ident] isKindOfClass:NSString.class] ? modelNames[ident] : nil;
+    NSString *modelName = nil;
     // 应用里 isFoldable 用 [XYDevice.machineModelName hasPrefix:数组项] 匹配。
     // 映射表里没有的机型退回按家族前缀（iPhone/iPad/iPod）匹配，同样能命中。
-    NSString *foldPrefix = modelName;
-    if (!foldPrefix.length) {
-        for (NSString *family in @[@"iPhone", @"iPad", @"iPod"]) {
-            if ([ident hasPrefix:family]) { foldPrefix = family; break; }
-        }
-        if (!foldPrefix.length) foldPrefix = @"iPhone";
+    NSString *foldPrefix = XHSFoldPrefix(profile, ident, &modelName);
+    if (!modelName.length) {
         [log appendFormat:@"当前机型 %@ 不在映射表中，改用前缀 %@ 参与折叠判定\n", ident, foldPrefix];
     }
     [log appendFormat:@"机型 %@ → %@（折叠前缀 %@）\n", ident, modelName ?: @"未映射", foldPrefix];
@@ -314,16 +548,7 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
 
     // 2) 机型数组：representation JSON 写原生字符串数组，MMKV 写 NSKeyedArchiver 归档。
     //    保留已有 JSON 数组里的合法前缀（与 RedGlass 行为一致），再追加能在 machineModelName 上命中的当前机型。
-    NSMutableArray<NSString *> *models = [NSMutableArray array];
-    id existingModels = rep[modelKey];
-    if ([existingModels isKindOfClass:NSArray.class]) {
-        for (id item in (NSArray *)existingModels) {
-            if (![item isKindOfClass:NSString.class]) continue;
-            NSString *s = (NSString *)item;
-            if (s.length == 0 || s.length >= 0x41) continue;
-            if (![models containsObject:s]) [models addObject:s];
-        }
-    }
+    NSMutableArray<NSString *> *models = XHSFilteredModelList(rep[modelKey], nil);
     if (![models containsObject:foldPrefix]) {
         while (models.count >= 64) [models removeLastObject];
         [models addObject:foldPrefix];
@@ -339,20 +564,22 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
     mmkv[modelKey] = arch;
     [log appendFormat:@"机型数组（%@）：%@\n", modelKey, [models componentsJoinedByString:@", "]];
 
-    // 3) 校验 JSON 可编码与 MMKV 往返
-    NSData *newRep = [NSJSONSerialization dataWithJSONObject:rep options:0 error:&jsonErr];
-    if (!newRep) {
-        [log appendFormat:@"JSON 编码失败：%@\n", ZBErrText(jsonErr)];
-        return ZBRes(NO, @"小红书配置 JSON 无法编码，未进行修改", log, @{});
-    }
-    NSData *newMmkv = nil, *newCrc = nil;
-    if (!RGMMKVEncode(mmkv, mmkvRaw, crcRaw, &newMmkv, &newCrc, &err)) {
-        [log appendFormat:@"MMKV 编码失败：%@\n", err ?: @"未知"];
-        return ZBRes(NO, err ?: @"小红书 MMKV 写入前往返校验失败", log, @{});
+    // 3) 编码 JSON 与 MMKV（含往返校验）
+    NSData *newRep = nil, *newMmkv = nil, *newCrc = nil;
+    NSString *encErr = nil;
+    if (!XHSEncodeConfig(rep, mmkv, mmkvRaw, crcRaw, log, &newRep, &newMmkv, &newCrc, &encErr)) {
+        return ZBRes(NO, encErr, log, @{});
     }
 
-    // 4) 首次备份原始三份文件
+    // 4) 首次备份原始三份文件；若备份来自另一次安装（容器 UUID 变化），归档旧备份并重新建立基线
     NSString *statePath = [ZBBackupDir(@"XHS") stringByAppendingPathComponent:@"state.plist"];
+    if (ZBFileExists(statePath)) {
+        NSDictionary *oldState = [NSDictionary dictionaryWithContentsOfFile:statePath];
+        NSString *savedContainer = [oldState isKindOfClass:NSDictionary.class] ? oldState[@"container"] : nil;
+        if (![savedContainer isKindOfClass:NSString.class] || ![savedContainer isEqualToString:container]) {
+            XHSArchiveStaleState(log);
+        }
+    }
     if (!ZBFileExists(statePath)) {
         NSDictionary *state = @{
             @"container": container,
@@ -371,21 +598,17 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
         [log appendString:@"沿用首次保存的原始备份\n"];
     }
 
-    // 5) 写入 + 回读校验（失败回滚）
-    NSString *repBackup = [[repPath stringByAppendingString:@".zbbak"] copy];
-    BOOL ok1 = ZBWritePreserve(repPath, newRep, nil);
-    BOOL ok2 = ok1 && ZBWritePreserve(mmkvPath, newMmkv, nil);
-    BOOL ok3 = ok2 && ZBWritePreserve(crcPath, newCrc, nil);
-    BOOL verify = ok3
-        && [ZBReadData(repPath, nil) isEqualToData:newRep]
-        && [ZBReadData(mmkvPath, nil) isEqualToData:newMmkv]
-        && [ZBReadData(crcPath, nil) isEqualToData:newCrc];
-    if (!verify) {
-        ZBWritePreserve(repPath, repRaw, nil);
-        ZBWritePreserve(mmkvPath, mmkvRaw, nil);
-        ZBWritePreserve(crcPath, crcRaw, nil);
-        (void)repBackup;
+    // 5) 写入 + 回读字节校验 + 生效校验（任一失败回滚）
+    XHSCommitStatus status = XHSCommitConfig(repPath, mmkvPath, crcPath,
+                                             repRaw, mmkvRaw, crcRaw,
+                                             newRep, newMmkv, newCrc,
+                                             profile, foldPrefix);
+    if (status == XHSCommitWriteFailed) {
         return ZBRes(NO, @"小红书写入失败，已回滚本次修改", log, @{});
+    }
+    [log appendFormat:@"写入后校验：%@（机型前缀 %@）\n", status == XHSCommitOK ? @"已生效" : @"未生效", foldPrefix];
+    if (status != XHSCommitOK) {
+        return ZBRes(NO, @"小红书配置写入后未通过生效校验，已回滚本次修改", log, @{});
     }
     [log appendFormat:@"已写入 %lu 个布尔键（其中 %lu 个开启），机型数组 %@\n",
         (unsigned long)allBools.count, (unsigned long)trueCount, models];
@@ -395,30 +618,31 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
         @"mode": @(mode),
         @"trueCount": @(trueCount),
         @"model": modelName ?: ident,
+        @"enabled": @YES,
     });
 }
 
 + (ZBResult *)restoreLog:(NSMutableString *)log {
     [log appendString:@"正在恢复小红书原始配置…\n"];
-    ZBBackend *be = [ZBBackend shared];
-    NSString *container = [be containerForBundle:kXHSBundle log:log];
+    NSString *container = XHSContainerWithGrant(log);
     if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files"]];
-    [be grantAccess:[container stringByAppendingPathComponent:@"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/KVPairs/specialCharacter"]];
     NSString *statePath = [ZBBackupDir(@"XHS") stringByAppendingPathComponent:@"state.plist"];
     NSDictionary *state = [NSDictionary dictionaryWithContentsOfFile:statePath];
     if (![state isKindOfClass:NSDictionary.class]) return ZBRes(NO, @"尚未保存小红书原始设置", log, @{});
     NSString *sc = state[@"container"];
     if (![sc isKindOfClass:NSString.class] || ![sc isEqualToString:container]) {
-        return ZBRes(NO, @"原始备份属于另一次小红书安装，不能自动恢复", log, @{});
+        // 备份属于旧安装：不能把旧安装的字节写进新容器。归档旧备份并视为“当前安装保持默认状态”，
+        // 避免开关永远卡在开启、无法关闭。
+        XHSArchiveStaleState(log);
+        [log appendString:@"当前容器与原始备份不一致，已归档旧备份；不对当前安装写入旧数据\n"];
+        return ZBRes(YES, @"检测到小红书已重新安装，旧备份已归档；当前安装保持现状", log, @{@"container": container});
     }
     NSData *repRaw = state[@"representation"], *mmkvRaw = state[@"mmkv"], *crcRaw = state[@"crc"];
     if (![repRaw isKindOfClass:NSData.class] || ![mmkvRaw isKindOfClass:NSData.class] || ![crcRaw isKindOfClass:NSData.class]) {
         return ZBRes(NO, @"小红书原始备份格式无效", log, @{});
     }
-    NSString *repPath = [container stringByAppendingPathComponent:kXHSRepRel];
-    NSString *mmkvPath = [container stringByAppendingPathComponent:kXHSMMKVRel];
-    NSString *crcPath = [mmkvPath stringByAppendingString:@".crc"];
+    NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
+    XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
     BOOL ok = ZBWritePreserve(repPath, repRaw, nil)
           && ZBWritePreserve(mmkvPath, mmkvRaw, nil)
           && ZBWritePreserve(crcPath, crcRaw, nil);
@@ -429,6 +653,67 @@ static NSData *XHSArchiveObject(id obj, NSError **err) {
     [log appendFormat:@"恢复三份文件：%@\n", verify ? @"成功" : @"失败"];
     if (!verify) return ZBRes(NO, @"小红书原始设置恢复失败", log, @{});
     return ZBRes(YES, @"已恢复小红书原始设置，请完全退出小红书后重新打开", log, @{@"container": container});
+}
+
++ (ZBResult *)disableLog:(NSMutableString *)log {
+    [log appendString:@"正在写入小红书关闭配置（无原始备份兜底）…\n"];
+    NSString *container = XHSContainerWithGrant(log);
+    if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
+    NSDictionary *profile = [self profileForMode:1] ?: [self profileForMode:0];
+    if (!profile) return ZBRes(NO, @"小红书模式配置缺失，无法执行", log, @{});
+    NSString *modelKey = [profile[@"modelKey"] isKindOfClass:NSString.class] ? profile[@"modelKey"] : nil;
+    if (!modelKey.length) return ZBRes(NO, @"小红书模式配置结构不符合已验证格式", log, @{});
+
+    NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
+    XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
+    NSData *repRaw = nil, *mmkvRaw = nil, *crcRaw = nil;
+    NSMutableDictionary *rep = nil, *mmkv = nil;
+    NSString *loadErr = nil;
+    if (!XHSLoadConfig(container, log, &repRaw, &mmkvRaw, &crcRaw, &rep, &mmkv, &loadErr)) {
+        return ZBRes(NO, loadErr, log, @{});
+    }
+
+    NSString *ident = XHSDeviceIdentifier();
+    NSString *modelName = nil;
+    NSString *foldPrefix = XHSFoldPrefix(profile, ident, &modelName);
+    [log appendFormat:@"机型 %@ → %@（移除匹配前缀 %@）\n", ident, modelName ?: @"未映射", foldPrefix];
+
+    // JSON 机型数组：移除会让当前机型命中折叠判定的条目，保留其它无关条目。
+    rep[modelKey] = [XHSFilteredModelList(rep[modelKey], foldPrefix) copy];
+
+    // MMKV 机型数组：NSKeyedArchiver 归档，同样移除匹配条目。
+    NSMutableArray<NSString *> *mmkvModels = XHSFilteredModelList(XHSUnarchiveArray(mmkv[modelKey]), foldPrefix);
+    NSError *archErr = nil;
+    NSData *arch = XHSArchiveObject(mmkvModels, &archErr);
+    if (!arch) {
+        [log appendFormat:@"机型列表归档失败：%@\n", ZBErrText(archErr)];
+        return ZBRes(NO, @"机型列表无法编码，未进行修改", log, @{});
+    }
+    mmkv[modelKey] = arch;
+
+    // 主开关写关闭值，确保各页面玻璃一并关闭。
+    rep[@"ios_liquid_glass_enable"] = @NO;
+    uint8_t zero = 0;
+    mmkv[@"ios_liquid_glass_enable"] = [NSData dataWithBytes:&zero length:1];
+
+    NSData *newRep = nil, *newMmkv = nil, *newCrc = nil;
+    NSString *encErr = nil;
+    if (!XHSEncodeConfig(rep, mmkv, mmkvRaw, crcRaw, log, &newRep, &newMmkv, &newCrc, &encErr)) {
+        return ZBRes(NO, encErr, log, @{});
+    }
+
+    XHSCommitStatus status = XHSCommitConfig(repPath, mmkvPath, crcPath,
+                                             repRaw, mmkvRaw, crcRaw,
+                                             newRep, newMmkv, newCrc,
+                                             profile, foldPrefix);
+    [log appendFormat:@"写入并校验关闭状态：%@\n", status == XHSCommitOK ? @"成功" : @"失败"];
+    if (status != XHSCommitOK) {
+        return ZBRes(NO, @"小红书关闭配置写入失败，已回滚本次修改", log, @{});
+    }
+    return ZBRes(YES, @"已写入小红书关闭配置（未找到原始备份）", log, @{
+        @"container": container,
+        @"enabled": @NO,
+    });
 }
 
 @end

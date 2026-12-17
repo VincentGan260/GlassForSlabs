@@ -21,8 +21,24 @@ NSString *ZBJoinLog(NSArray<NSString *> *lines);
 + (instancetype)shared;
 
 /// 混合路由申请沙盒访问（已消费的扩展句柄，>= 0 成功；-1 失败）。
+/// 默认 hotd0g 优先、worse_query 回退；UserDefaults 键 ZBPreferWorseQuery 为真时降级为只用 worse_query。
 - (int64_t)grantAccess:(NSString *)path;
 - (void)releaseAccess:(int64_t)handle;
+/// 清空路径→句柄缓存并释放旧沙盒扩展句柄（切换逃逸方式后让后续访问重新按新模式申请）。
+- (void)resetGrantCache;
+
+/// 当前选用的利用链：YES 表示已降级为 worse_query。
+- (BOOL)isWorseQueryOnly;
+/// 最近一次成功授权使用的通道（hotd0g-photos / hotd0g-fid / worse_query / none）。
+- (NSString *)lastRoute;
+/// 已缓存的授权路径与句柄（供「沙盒 Token」页与诊断报告使用）。
+- (NSArray<NSDictionary<NSString *, id> *> *)grantedEntries;
+/// 探测当前利用链的连接状态；可能阻塞数秒，请在后台线程调用。
+- (NSDictionary<NSString *, id> *)probeSandboxStatus;
+/// hotd0g 前置条件实测结果（xpc / carrier / error）；可能阻塞数秒，请在后台线程调用。
+- (NSDictionary<NSString *, id> *)hotd0gPrereqStatus;
+/// 调试日志文件绝对路径（Documents/zb_debug.log）。
+- (NSString *)debugLogPath;
 
 /// 在 get-task-allow 环境下读取自身签名里的 App Group 列表。
 - (NSArray<NSString *> *)entitledAppGroups;

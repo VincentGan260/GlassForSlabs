@@ -101,16 +101,25 @@ static void ZBMigrateCopyTree(NSFileManager *fm, NSString *src, NSString *dst, N
 
 void ZBMigrateLegacyBackups(void) {
     static BOOL checked = NO;
-    if (checked) return;
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    [lock lock];
+    BOOL skip = checked;
     checked = YES;
+    [lock unlock];
+    if (skip) return;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
     NSString *newRoot = [docs stringByAppendingPathComponent:@"Backups"];
     NSString *marker = [newRoot stringByAppendingPathComponent:@".legacy_migrated"];
     if (ZBFileExists(marker)) return;
+    [fm createDirectoryAtPath:newRoot withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *oldContainer = [ZBBackend.shared fastContainerForBundle:@"com.vinc.zhibanyaoBoli" log:nil];
     if (!oldContainer.length) {
-        ZBDebugLog(@"legacy backup migrate: old container com.vinc.zhibanyaoBoli not found");
+        // 旧版 App 不在本机：写入标记，避免每次启动都重跑容器发现（会同步触发 XPC 超时）。
+        ZBDebugLog(@"legacy backup migrate: old container com.vinc.zhibanyaoBoli not found; marked done");
+        [@"notfound" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
         return;
     }
     NSString *oldBackups = [oldContainer stringByAppendingPathComponent:@"Documents/Backups"];
@@ -143,6 +152,15 @@ BOOL ZBWritePreserve(NSString *path, NSData *data, NSError **err) {
     }
     mode_t mode = had ? (st.st_mode & 0777) : 0644;
     if ((mode & 0222) == 0) mode |= 0200;
+    // 目标文件若是别的 UID 所有（防御性判断，iOS 上同为用户 mobile），rename 会把属主换成
+    // 本 App，目标 App 之后可能写不了自己的文件；此时就地截断写入，保留 inode/属主/权限。
+    if (had && st.st_uid != geteuid()) {
+        if (ZBWriteData(p, data, err)) {
+            chmod(p.fileSystemRepresentation, mode);
+            return YES;
+        }
+        return NO;
+    }
     NSString *tmp = [[p stringByDeletingLastPathComponent] stringByAppendingPathComponent:
                      [NSString stringWithFormat:@".%@.zbtmp", p.lastPathComponent]];
     int fd = open(tmp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
@@ -155,6 +173,8 @@ BOOL ZBWritePreserve(NSString *path, NSData *data, NSError **err) {
         }
         if (ok) fsync(fd);
         close(fd);
+        // 显式 chmod，避免受 umask 影响而丢失原权限位。
+        if (ok) chmod(tmp.fileSystemRepresentation, mode);
         if (ok && rename(tmp.fileSystemRepresentation, p.fileSystemRepresentation) == 0) return YES;
         unlink(tmp.fileSystemRepresentation);
     }

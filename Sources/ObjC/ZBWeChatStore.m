@@ -144,7 +144,7 @@ static NSString *const kWCKeyMain = @"clicfg_ios26_redesign_enabled";
                 [log appendFormat:@"已开启并锁定 %@（%lu 个缓存文件）\n", tag, (unsigned long)2];
             } else {
                 failCount++;
-                WCSetCacheFilesLocked(dir, YES);
+                // 写入失败时不要锁定缓存：锁了会让微信自己也同步不了实验表，且状态与结果不符。
                 [log appendFormat:@"写入失败 %@：%@\n", tag, r.log ?: @"未知错误"];
             }
         } else {
@@ -157,7 +157,7 @@ static NSString *const kWCKeyMain = @"clicfg_ios26_redesign_enabled";
             }
         }
     }
-    if (okCount == 0) return ZBRes(NO, @"微信配置写入失败，详情见日志", log, @{@"ok": @0, @"failed": @(failCount), @"enabled": @(enabled)});
+    if (okCount == 0) return ZBRes(NO, @"微信配置写入失败，详情见日志", log, @{@"ok": @0, @"failed": @(failCount), @"enabled": @(!enabled)});
     NSString *msg = enabled ? @"微信液态玻璃已写入，请彻底退出微信后重新打开" : @"微信液态玻璃已关闭，请彻底退出微信后重新打开";
     if (enabled && running) msg = [msg stringByAppendingString:@"（检测到微信正在运行，建议先完全退出）"];
     return ZBRes(YES, msg, log, @{@"ok": @(okCount), @"failed": @(failCount), @"enabled": @(enabled)});

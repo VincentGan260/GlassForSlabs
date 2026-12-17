@@ -50,6 +50,21 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSString *> *)entitledAppGroups;
 - (nullable NSString *)resolvedAppGroup;
 
+#pragma mark - 降级 / 缓存与诊断（原 ZBBackend 等价接口迁入）
+
+/// YES 表示用户在「关于 → 沙盒设置」里选择了降级：跳过 hotd0g，只走 worse_query。
+- (BOOL)isWorseQueryOnly;
+/// 最近一次成功授权命中的通道（hotd0g-photos / hotd0g-fid / worse_query / none）。
+- (NSString *)lastRoute;
+/// 清空授权缓存并释放已持有的扩展句柄（切换利用链后按新模式重新申请）。
+- (void)resetGrantCache;
+/// 已缓存的授权路径与句柄（供「沙盒 Token」页与诊断报告使用）。
+- (NSArray<NSDictionary<NSString *, id> *> *)grantedEntries;
+/// 探测当前利用链是否可用；可能阻塞数秒，请在后台线程调用。
+- (NSDictionary<NSString *, id> *)probeSandboxStatus;
+/// hotd0g 前置条件实测结果（VoiceShortcuts XPC + iCloud 云盘载体）。
+- (NSDictionary<NSString *, id> *)hotd0gPrereqStatus;
+
 #pragma mark - 诊断
 
 /// 自检摘要：已装配 provider、App Group 等。

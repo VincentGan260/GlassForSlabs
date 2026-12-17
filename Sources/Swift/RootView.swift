@@ -33,7 +33,7 @@ struct ModuleIcon: View {
 
 struct RootView: View {
     @EnvironmentObject private var state: AppState
-    @State private var showSources = false
+    @State private var showAbout = false
     @State private var selecting = false
     @State private var selectedIDs: Set<String> = []
 
@@ -120,7 +120,10 @@ struct RootView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") {
-                            withAnimation { selecting = false }
+                            withAnimation {
+                                selecting = false
+                                selectedIDs = []
+                            }
                         }
                     }
                 } else {
@@ -134,9 +137,9 @@ struct RootView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            showSources = true
+                            showAbout = true
                         } label: {
-                            Label("来源与致谢", systemImage: "info.circle")
+                            Label("关于", systemImage: "info.circle")
                         }
                     }
                 }
@@ -144,8 +147,8 @@ struct RootView: View {
             .navigationDestination(for: AppModule.self) { module in
                 ModuleDetailView(module: module)
             }
-            .navigationDestination(isPresented: $showSources) {
-                SourcesView()
+            .navigationDestination(isPresented: $showAbout) {
+                AboutView()
             }
             .fullScreenCover(isPresented: $state.showStartupNotice) {
                 StartupNoticeView()

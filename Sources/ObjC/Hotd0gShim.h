@@ -42,4 +42,8 @@ NSDictionary *hd_identity(void);
 NSDictionary *hd_fid_grant(NSString *path);     // LocalStorage route, fid=<inode>
 NSDictionary *hd_photos_grant(NSString *path);  // PhotosFileProvider route, relative traversal
 
+/// hotd0g 可用前提：VoiceShortcuts XPC 可响应，且 iCloud 云盘（com~apple~CloudDocs）能生成书签载体。
+/// 返回 ok / xpc / carrier / error。可能阻塞数秒，请在后台线程调用。
+NSDictionary *hd_prereq_status(void);
+
 #endif /* Hotd0gShim_h */

@@ -333,8 +333,16 @@ NSDictionary *hd_connect(void) {
     L(real ? @"interface built from REAL VCVoiceShortcutManagerXPCInterface"
            : @"WARNING: real protocol absent, using local declaration");
     [gConn setRemoteObjectInterface:iface];
-    [gConn setInterruptionHandler:^{ L(@"!! INTERRUPTED"); }];
-    [gConn setInvalidationHandler:^{ L(@"!! INVALIDATED"); }];
+    // 连接被中断/失效后清掉缓存代理，避免下次探测复用坏连接而误报「已连接」。
+    __weak id weakConn = gConn;
+    void (^dropDeadConnection)(void) = ^{
+        NSLock *l = ConnectLock();
+        [l lock];
+        if (gConn && gConn == weakConn) { gProxy = nil; gConn = nil; }
+        [l unlock];
+    };
+    [gConn setInterruptionHandler:^{ L(@"!! INTERRUPTED"); dropDeadConnection(); }];
+    [gConn setInvalidationHandler:^{ L(@"!! INVALIDATED"); dropDeadConnection(); }];
     [gConn resume];
     L(@"xpc_connect com.apple.siri.VoiceShortcuts.xpc -> resumed");
 
@@ -354,6 +362,11 @@ NSDictionary *hd_connect(void) {
     BOOL timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)) != 0;
     if (timedOut) {
         L(@"CONTROL getVoiceShortcuts -> NO REPLY within 8s");
+        // 半初始化的连接不能保留：否则下一次 hd_connect 会因 gProxy/gConn 非空而
+        // 误判“reusing the live connection”为成功，导致状态检测假阳性。
+        [gConn invalidate];
+        gConn = nil;
+        gProxy = nil;
         [lock unlock];
         return @{ @"ok": @NO, @"protocolReal": @(real != nil),
                   @"control": @"no reply within 8s",
@@ -884,23 +897,46 @@ NSDictionary *hd_inode_sweep(unsigned long long maxInodes, double seconds) {
 
 /// A carrier bookmark plus the two identifier components we must reuse verbatim: the
 /// prefix (ignored by the daemon but structurally required) and a REAL domain UUID.
+/// 需要 iCloud 云盘目录（com~apple~CloudDocs）存在并成功生成书签；失败结果不缓存，
+/// 这样用户开启 iCloud 云盘后无需重启进程即可重试。
 static BOOL FPCarrier(NSData **outBM, NSString **outBlob, NSString **outDomain) {
     static NSData *bm; static NSString *blob, *dom;
+    static NSLock *carrierLock;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    dispatch_once(&once, ^{ carrierLock = [NSLock new]; });
+    [carrierLock lock];
+    if (!bm) {
         hd_grant(@"/private/var/mobile/Library/Mobile Documents");
         NSString *e = nil;
         NSData *b = BookmarkFor(@"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs", &e);
+        if (!b.length) L(@"carrier bookmark unavailable (iCloud 云盘未开启或未登录?): %@", e ?: @"unknown");
         NSData *rec = BMRecordFor(b, 0x2070, NULL);
         NSString *fpid = rec ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
         NSArray *p = [fpid componentsSeparatedByString:@"/"];
         if (p.count >= 4) { bm = b; blob = p[1]; dom = p[3]; }
-    });
-    if (!bm) return NO;
-    if (outBM) *outBM = bm;
-    if (outBlob) *outBlob = blob;
-    if (outDomain) *outDomain = dom;
+    }
+    NSData *cachedBM = bm; NSString *cachedBlob = blob, *cachedDom = dom;
+    [carrierLock unlock];
+    if (!cachedBM) return NO;
+    if (outBM) *outBM = cachedBM;
+    if (outBlob) *outBlob = cachedBlob;
+    if (outDomain) *outDomain = cachedDom;
     return YES;
+}
+
+/// hotd0g 的实际可用前提：VoiceShortcuts XPC 控制通道 + iCloud 云盘书签载体。
+/// 只检查 XPC 会在 iCloud 云盘未开启时误报可用（实际授权返回 no carrier）。
+NSDictionary *hd_prereq_status(void) {
+    NSDictionary *c = hd_connect();
+    BOOL xpc = [c[@"ok"] boolValue];
+    if (!xpc) {
+        NSString *err = c[@"error"] ?: @"VoiceShortcuts 未响应";
+        return @{ @"ok": @NO, @"xpc": @NO, @"carrier": @NO, @"error": err };
+    }
+    NSData *bm = nil; NSString *blob = nil, *dom = nil;
+    BOOL carrier = FPCarrier(&bm, &blob, &dom);
+    NSString *error = carrier ? @"" : @"iCloud 云盘未开启或不可用（找不到 com~apple~CloudDocs 书签载体）";
+    return @{ @"ok": @(carrier), @"xpc": @YES, @"carrier": @(carrier), @"error": error };
 }
 
 

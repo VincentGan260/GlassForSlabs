@@ -11,6 +11,15 @@ enum ModuleAction {
     case enable
     case disable
     case restore
+
+    var title: String {
+        switch self {
+        case .inspect: return "检查状态"
+        case .enable: return "开启"
+        case .disable: return "关闭"
+        case .restore: return "还原"
+        }
+    }
 }
 
 extension ModuleAction {
@@ -185,10 +194,7 @@ struct AppModule: Identifiable, Hashable {
     ]
 
     /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、QQ、小红书、淘宝、TikTok、微博、京东，以及按 X 12.52 反汇编结果适配的 X。
-    static let all: [AppModule] = allModules.filter { $0.kind == .bili || $0.kind == .dp || $0.kind == .wechat || $0.kind == .qq || $0.kind == .xhs || $0.kind == .taobao || $0.kind == .tiktok || $0.kind == .weibo || $0.kind == .jd || $0.kind == .x }
-
-    /// 暂时移除、后续逐个恢复适配的模块（当前全部已启用）。
-    static let pausedModules: [AppModule] = allModules.filter { $0.kind != .bili && $0.kind != .dp && $0.kind != .wechat && $0.kind != .qq && $0.kind != .xhs && $0.kind != .taobao && $0.kind != .tiktok && $0.kind != .weibo && $0.kind != .jd && $0.kind != .x }
+    static let all: [AppModule] = allModules
 }
 
 // MARK: - 结果与状态
@@ -209,8 +215,9 @@ final class AppState: ObservableObject {
     @Published var showStartupNotice: Bool = !UserDefaults.standard.bool(forKey: "ZBStartupNoticeAcknowledged")
 
     init() {
-        // 更换 Bundle ID 后，把旧 App 容器里的原始备份迁到新容器。
-        DispatchQueue.global(qos: .utility).sync {
+        DiagnosticsCenter.recordLifecycle("App 启动")
+        // 旧备份迁移会触发容器发现（含 XPC 同步等待），放到后台执行，不阻塞首帧。
+        DispatchQueue.global(qos: .utility).async {
             ZBMigrateLegacyBackups()
         }
         // 调试自检：`-zb-selftest <模块序号>` 启动后自动检查该模块（仅用于排障）。
@@ -229,7 +236,10 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.run(module, action: .restore) { [weak self] ok in
                     print("selftest-off \(module.id) ok=\(ok)")
-                    self?.enabledStates[module.id] = !ok
+                    if ok {
+                        self?.enabledStates[module.id] = false
+                        UserDefaults.standard.set(false, forKey: "ZBEnabled_\(module.id)")
+                    }
                 }
             }
         }
@@ -243,7 +253,7 @@ final class AppState: ObservableObject {
     func isRunning(_ module: AppModule) -> Bool { running.contains(module.id) }
 
     func run(_ module: AppModule, action: ModuleAction, option: Int = 0, completion: ((Bool) -> Void)? = nil) {
-        guard !running.contains(module.id) else { return }
+        guard !running.contains(module.id) else { completion?(false); return }
         running.insert(module.id)
         DispatchQueue.global(qos: .userInitiated).async {
             // 统一分发：各 App 模块已在 IoSBosed/ISBBuiltinModules 自注册，这里按 moduleID 调度，
@@ -253,10 +263,14 @@ final class AppState: ObservableObject {
             let outcome = OperationOutcome(ok: result.ok, message: result.message, date: Date())
             let logText = result.log
             let enabledInfo = (result.info["enabled"] as? NSNumber)?.boolValue
+            // 无论成功失败都落盘记录；失败额外写入历史失败日志，便于用户导出排查。
+            DiagnosticsCenter.record(moduleID: module.id, title: module.title,
+                                     action: action.title, ok: result.ok,
+                                     message: result.message, log: logText)
             DispatchQueue.main.async {
                 self.outcomes[module.id] = outcome
                 self.logs[module.id] = logText
-                if let enabledInfo {
+                if let enabledInfo, result.ok {
                     self.enabledStates[module.id] = enabledInfo
                     UserDefaults.standard.set(enabledInfo, forKey: "ZBEnabled_\(module.id)")
                 }
@@ -269,9 +283,15 @@ final class AppState: ObservableObject {
 
     /// 开关：打开 → 开启液态玻璃；关闭 → 恢复旧版（优先还原原始备份，无备份时退回关闭灰度写入）。
     func setToggle(_ module: AppModule, on: Bool, option: Int, completion: @escaping (Bool) -> Void) {
-        guard !running.contains(module.id) else { return }
+        guard !running.contains(module.id) else { completion(false); return }
         if on {
-            run(module, action: .enable, option: option, completion: completion)
+            run(module, action: .enable, option: option) { [weak self] ok in
+                if ok {
+                    self?.enabledStates[module.id] = true
+                    UserDefaults.standard.set(true, forKey: "ZBEnabled_\(module.id)")
+                }
+                completion(ok)
+            }
             return
         }
         run(module, action: .restore, option: option) { [weak self] ok in
@@ -303,10 +323,9 @@ final class AppState: ObservableObject {
     private var batchRunning = false
 
     /// 批量操作使用的模式参数，与各应用详情页的默认值保持一致。
-    private func batchOption(for module: AppModule, on: Bool) -> Int {
+    private func batchOption(for module: AppModule) -> Int {
         switch module.kind {
-        case .xhs: return on ? 1 : 0   // 1 = 直板优化版
-        case .tiktok: return 0          // 0 = 全开
+        case .xhs: return 1   // 1 = 直板优化版
         default: return 0
         }
     }
@@ -331,7 +350,7 @@ final class AppState: ObservableObject {
             runBatchStep(queue, index: index + 1, on: on)
             return
         }
-        setToggle(module, on: on, option: batchOption(for: module, on: on)) { [weak self] ok in
+        setToggle(module, on: on, option: batchOption(for: module)) { [weak self] ok in
             guard let self else { return }
             self.recordBatchResult(module, ok: ok, on: on)
             self.runBatchStep(queue, index: index + 1, on: on)
@@ -341,7 +360,9 @@ final class AppState: ObservableObject {
     /// 批量结果记录：与详情页开关保持一致，成功后同步「ZBEnabled_<id>」偏好。
     private func recordBatchResult(_ module: AppModule, ok: Bool, on: Bool) {
         guard ok else { return }
+        enabledStates[module.id] = on
         UserDefaults.standard.set(on, forKey: "ZBEnabled_\(module.id)")
     }
+
 
 }

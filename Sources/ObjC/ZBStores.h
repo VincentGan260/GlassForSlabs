@@ -112,6 +112,9 @@ void ZBMigrateLegacyBackups(void);
 /// mode: 0 = 全局版（activation-profile），1 = 直板优化版（phone-profile）
 + (ZBResult *)applyMode:(NSInteger)mode log:(NSMutableString *)log;
 + (ZBResult *)restoreLog:(NSMutableString *)log;
+/// 无原始备份时的兜底关闭：写入关闭值并移除当前机型的折叠匹配项。
++ (ZBResult *)disableLog:(NSMutableString *)log;
+/// 只读检查当前配置状态（不写文件）；info[@"enabled"] 表示实际是否已开启。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
 @end
 

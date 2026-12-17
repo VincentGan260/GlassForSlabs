@@ -41,7 +41,7 @@ struct ModuleDetailView: View {
                     get: { isOn },
                     set: { newValue in setSwitch(newValue) }
                 ))
-                .disabled(running)
+                .disabled(running || module.kind == .tiktok)
                 Button {
                     state.run(module, action: .inspect, option: option)
                 } label: {

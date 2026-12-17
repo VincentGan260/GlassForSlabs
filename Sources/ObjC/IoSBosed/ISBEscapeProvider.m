@@ -75,7 +75,10 @@ static BOOL ISBUnderMobile(NSString *path) {
         ZBDebugLog(@"hotd0g-photos handle=%lld 但无法打开 path=%@，继续尝试", (long long)ph, path);
         [self releaseHandle:ph];
     } else {
-        ZBDebugLog(@"hotd0g-photos refused path=%@ (%@)", path, p[@"error"] ?: p[@"state"] ?: @"?");
+        NSString *err = p[@"error"] ?: p[@"state"] ?: @"?";
+        NSString *hint = [err rangeOfString:@"carrier"].location != NSNotFound
+            ? @"（需开启 iCloud 云盘：设置 → Apple 账户 → iCloud → iCloud 云盘）" : @"";
+        ZBDebugLog(@"hotd0g-photos refused path=%@ (%@)%@", path, err, hint);
     }
     return ISBGrantFailed;
 }
@@ -108,7 +111,10 @@ static BOOL ISBUnderMobile(NSString *path) {
         ZBDebugLog(@"hotd0g-fid handle=%lld 但无法打开 path=%@（%@），继续尝试", (long long)fh, path, f[@"detail"] ?: @"?");
         [self releaseHandle:fh];
     } else {
-        ZBDebugLog(@"hotd0g-fid refused path=%@ (%@)", path, f[@"detail"] ?: f[@"stage"] ?: @"?");
+        NSString *detail = f[@"detail"] ?: f[@"stage"] ?: @"?";
+        NSString *hint = [detail rangeOfString:@"carrier"].location != NSNotFound
+            ? @"（需开启 iCloud 云盘：设置 → Apple 账户 → iCloud → iCloud 云盘）" : @"";
+        ZBDebugLog(@"hotd0g-fid refused path=%@ (%@)%@", path, detail, hint);
     }
     return ISBGrantFailed;
 }

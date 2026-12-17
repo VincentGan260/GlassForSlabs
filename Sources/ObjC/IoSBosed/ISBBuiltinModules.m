@@ -40,9 +40,12 @@
         ISB_REGISTER_STD(@"taobao", @"com.taobao.taobao4iphone", ZBTaobaoStore);
 
         // 哔哩哔哩：国内 / 国际版同逻辑、不同包名；disable 与 restore 都走 restore:YES（与原 switch 一致）。
+        // 目标包名必须由模块配置显式给出（module.bundleID），缺配置时直接报错，不再按 variant 猜测。
         ISBModuleHandler biliHandler = ^ISBResult *(ISBAction action, ISBContext *ctx) {
-            NSString *bundle = ctx.bundleID.length ? ctx.bundleID
-                             : (ctx.variant == 1 ? @"com.bilibili.inter" : @"tv.danmaku.bilianime");
+            NSString *bundle = ctx.bundleID;
+            if (!bundle.length) {
+                return ISBRes(NO, @"哔哩哔哩模块缺少包名配置，未执行操作", @"未配置 bundleID", nil);
+            }
             NSMutableString *log = ctx.log;
             switch (action) {
                 case ISBActionInspect: return [ZBBiliStore inspectBundle:bundle log:log];
@@ -68,26 +71,29 @@
                 return [ZBDPStore inspectLog:log];
             }];
 
-        // 小红书：enable 带变体（0=全局 / 1=直板优化）；不支持 disable，disable 回落到 restore。
-        [ISBModuleRegistry registerModuleID:@"xhs" bundleIDs:@[@"com.xingin.discover"] supportsDisable:NO
+        // 小红书：enable 带变体（0=全局 / 1=直板优化）；支持「关闭但不还原」——无备份时走 disableLog 兜底。
+        [ISBModuleRegistry registerModuleID:@"xhs" bundleIDs:@[@"com.xingin.discover"] supportsDisable:YES
             handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
                 NSMutableString *log = ctx.log;
                 switch (action) {
                     case ISBActionInspect: return [ZBXHSStore inspectWithLog:log];
                     case ISBActionEnable:  return [ZBXHSStore applyMode:ctx.variant log:log];
-                    case ISBActionDisable:
+                    case ISBActionDisable: return [ZBXHSStore disableLog:log];
                     case ISBActionRestore: return [ZBXHSStore restoreLog:log];
                 }
                 return [ZBXHSStore inspectWithLog:log];
             }];
 
-        // TikTok：enable 带变体（0=全开 / 1=仅底栏）；disable 与 restore 都走 restore（与原 switch 一致）。
+        // TikTok：enable 带变体（0=全开 / 1=仅底栏），但当前版本暂不生效，enable 直接拒绝且不写任何文件；
+        // disable 与 restore 都走 restore（与原 switch 一致）。
         [ISBModuleRegistry registerModuleID:@"tiktok" bundleIDs:@[@"com.zhiliaoapp.musically"] supportsDisable:NO
             handler:^ISBResult *(ISBAction action, ISBContext *ctx) {
                 NSMutableString *log = ctx.log;
                 switch (action) {
                     case ISBActionInspect: return [ZBTikTokStore inspectWithLog:log];
-                    case ISBActionEnable:  return [ZBTikTokStore applyMode:ctx.variant log:log];
+                    case ISBActionEnable:
+                        return ISBRes(NO, @"TikTok 液态玻璃暂不生效，本次未写入任何文件",
+                                      @"已跳过 TikTok 写入（当前版本暂不生效）", @{@"enabled": @NO});
                     case ISBActionDisable:
                     case ISBActionRestore: return [ZBTikTokStore restoreLog:log];
                 }

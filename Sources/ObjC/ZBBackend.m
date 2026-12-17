@@ -33,6 +33,8 @@ static long ZBFSGetPath(char *buf, size_t len, fsid_t fsid, uint64_t objid) {
 
 static NSString *const kZBTag = @"[ZB]";
 
+static const NSUInteger kZBDebugLogMaxBytes = 512 * 1024;
+
 void ZBDebugLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -42,23 +44,40 @@ void ZBDebugLog(NSString *fmt, ...) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ logLock = [NSRecursiveLock new]; });
     [logLock lock];
-    NSDateFormatter *df = [NSDateFormatter new];
-    df.dateFormat = @"HH:mm:ss.SSS";
-    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    NSString *prefix = [df stringFromDate:[NSDate date]];
-    NSString *path = [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:@"zb_debug.log"];
-    NSString *text = [NSString stringWithFormat:@"[%@] %@\n", prefix, line];
-    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!fh) {
-        [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
-        fh = [NSFileHandle fileHandleForWritingAtPath:path];
-    }
-    if (fh) {
-        @try {
-            [fh seekToEndOfFile];
-            [fh writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
-        } @catch (__unused NSException *e) {}
-        [fh closeFile];
+    @autoreleasepool {
+        NSDateFormatter *df = [NSDateFormatter new];
+        df.dateFormat = @"HH:mm:ss.SSS";
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        NSString *prefix = [df stringFromDate:[NSDate date]];
+        NSString *path = [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:@"zb_debug.log"];
+        NSString *text = [NSString stringWithFormat:@"[%@] %@\n", prefix, line];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        // 超过上限时按行截掉前半部分，只保留尾部（约一半），避免长期使用无限增长。
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        if ([attrs[NSFileSize] unsignedLongLongValue] > kZBDebugLogMaxBytes) {
+            NSData *old = [NSData dataWithContentsOfFile:path];
+            if (old.length > kZBDebugLogMaxBytes / 2) {
+                NSUInteger keepFrom = old.length - kZBDebugLogMaxBytes / 2;
+                NSUInteger cut = keepFrom;
+                NSRange nl = [old rangeOfData:[NSData dataWithBytes:"\n" length:1]
+                                      options:0 range:NSMakeRange(keepFrom, old.length - keepFrom)];
+                if (nl.location != NSNotFound) cut = nl.location + 1;
+                NSData *tail = [old subdataWithRange:NSMakeRange(cut, old.length - cut)];
+                [tail writeToFile:path atomically:NO];
+            }
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) {
+            [fm createFileAtPath:path contents:nil attributes:nil];
+            fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        }
+        if (fh) {
+            @try {
+                [fh seekToEndOfFile];
+                [fh writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+            } @catch (__unused NSException *e) {}
+            [fh closeFile];
+        }
     }
     [logLock unlock];
     NSLog(@"%@ %@", kZBTag, line);
@@ -145,6 +164,34 @@ static NSString *ZBNorm(NSString *path) {
 - (void)releaseAccess:(int64_t)handle {
     // 授权句柄在进程生命周期内复用（缓存），避免上游函数提前释放后导致后续读失败。
     (void)handle;
+}
+
+- (void)resetGrantCache {
+    [ISBBridge.shared resetGrantCache];
+}
+
+- (BOOL)isWorseQueryOnly {
+    return [ISBBridge.shared isWorseQueryOnly];
+}
+
+- (NSString *)lastRoute {
+    return [ISBBridge.shared lastRoute];
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)grantedEntries {
+    return [ISBBridge.shared grantedEntries];
+}
+
+- (NSDictionary<NSString *, id> *)probeSandboxStatus {
+    return [ISBBridge.shared probeSandboxStatus];
+}
+
+- (NSDictionary<NSString *, id> *)hotd0gPrereqStatus {
+    return [ISBBridge.shared hotd0gPrereqStatus];
+}
+
+- (NSString *)debugLogPath {
+    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:@"zb_debug.log"];
 }
 
 #pragma mark - Container discovery
@@ -435,9 +482,16 @@ BOOL ZBWriteData(NSString *path, NSData *data, NSError **err) {
 
 BOOL ZBWriteDataAtomic(NSString *path, NSData *data, NSError **err) {
     NSString *p = ZBNorm(path);
+    struct stat st;
+    BOOL had = (lstat(p.fileSystemRepresentation, &st) == 0);
+    // 防御：目标文件属于别的 UID 时，rename 会改变属主；就地写保留 inode/属主/权限。
+    if (had && st.st_uid != geteuid()) return ZBWriteData(p, data, err);
+    mode_t mode = had ? (st.st_mode & 0777) : 0644;
+    if ((mode & 0222) == 0) mode |= 0200;
     NSString *tmp = [[p stringByDeletingLastPathComponent] stringByAppendingPathComponent:
                      [NSString stringWithFormat:@".%@.zbtmp", p.lastPathComponent]];
     if (ZBWriteData(tmp, data, err)) {
+        if (had) chmod(tmp.fileSystemRepresentation, mode);
         if (rename(tmp.fileSystemRepresentation, p.fileSystemRepresentation) == 0) return YES;
         unlink(tmp.fileSystemRepresentation);
     }
@@ -466,7 +520,8 @@ BOOL ZBSetFrozen(NSString *path, BOOL frozen) {
     if (lstat(p.fileSystemRepresentation, &st) != 0) return NO;
     // 只用 UF_IMMUTABLE（与上游注释一致）。SF_IMMUTABLE 普通 App 无法清除，会导致之后还原失败、开关关不掉。
     if (frozen) {
-        chmod(p.fileSystemRepresentation, 0444);
+        // 只清写位，保留原权限的其余比特（不再硬编码 0444）。
+        chmod(p.fileSystemRepresentation, st.st_mode & ~0222);
         int rc = chflags(p.fileSystemRepresentation, UF_IMMUTABLE);
         if (rc != 0) {
             int fd = open(p.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
@@ -483,7 +538,8 @@ BOOL ZBSetFrozen(NSString *path, BOOL frozen) {
             int fd = open(p.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
             if (fd >= 0) { fchflags(fd, 0); close(fd); }
         }
-        chmod(p.fileSystemRepresentation, 0644);
+        // 只补所有者写位，保留原权限的其余比特（不再硬编码 0644）。
+        chmod(p.fileSystemRepresentation, (st.st_mode & 0777) | 0200);
         lstat(p.fileSystemRepresentation, &st);
         BOOL ok = (st.st_flags & UF_IMMUTABLE) == 0 && (st.st_mode & 0222) != 0;
         ZBDebugLog(@"unfreeze path=%@ ok=%d mode=%o flags=%u", p, ok, (unsigned)(st.st_mode & 0777), (unsigned)st.st_flags);
