@@ -2,42 +2,10 @@ import SwiftUI
 import UIKit
 
 struct SourcesView: View {
-    private var noticeText: String {
-        guard let path = Bundle.main.path(forResource: "OpenSourceNotice", ofType: "txt"),
-              let s = try? String(contentsOfFile: path, encoding: .utf8) else {
-            return "开源许可全文见应用包内 OpenSourceNotice.txt 与 LICENSE。"
-        }
-        return s
-    }
+    @State private var noticeText = "正在读取开源声明…"
 
     var body: some View {
         List {
-            Section {
-                HStack(spacing: 14) {
-                    Group {
-                        if let path = Bundle.main.path(forResource: "AppLogo", ofType: "png"),
-                           let logo = UIImage(contentsOfFile: path) {
-                            Image(uiImage: logo).resizable().scaledToFit()
-                        } else {
-                            Image(systemName: "switch.2").font(.title).foregroundStyle(.tint)
-                        }
-                    }
-                    .frame(width: 60, height: 60)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(.primary.opacity(0.12))
-                    }
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("直板也要玻璃").font(.headline)
-                        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                            Text("版本 \(version)").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } footer: {
-                Text("配置仅在本机修改，不联网、不上传数据。")
-            }
             Section("上游项目与资料") {
                 creditRow(icon: "bubble.left.and.bubble.right.fill", title: "WCLab", by: "huami1314 · GPL-3.0-only",
                           desc: "微信液态玻璃模块整合自 WCLab：使用其 ExptStore / WCLabExptEngine 读写 exptappkey.cache / exptappitem.cache，写入 clicfg_ios26_redesign_enabled，写入后锁定缓存、关闭时还原原始状态。",
@@ -68,7 +36,7 @@ struct SourcesView: View {
                 DisclosureGroup {
                     Text("目标应用的名称、标识与界面样式归各自权利人所有；本工具仅修改本机已安装应用的本地配置。")
                     Text("App 图标使用各应用在 App Store 的官方商品图（仅用于标识对应应用）；QQ 动画资源清单沿用玻璃助手内置资源（来源 QQ 9.3.90.610），相关权利属于各自权利人。")
-                    Text("本工具不包含任何第三方广告、统计或联网 SDK。")
+                    Text("本工具不包含任何第三方广告、统计、分析或联网 SDK；仅在手动“检查更新”或下载 IPA 时通过系统网络直接访问 GitHub API / Release，不会把配置或个人数据上传给开发者。")
                 } label: {
                     Label("数据与资源来源", systemImage: "externaldrive.fill")
                 }
@@ -79,7 +47,7 @@ struct SourcesView: View {
                     Label("开源许可", systemImage: "checkmark.seal")
                 }
                 DisclosureGroup {
-                    Text(noticeText).font(.footnote.monospaced()).textSelection(.enabled)
+                    Text(noticeText).font(.footnote.monospaced())
                 } label: {
                     Label("开源声明原文", systemImage: "doc.text")
                 }
@@ -88,6 +56,16 @@ struct SourcesView: View {
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("来源与致谢")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let loaded = await Task.detached(priority: .userInitiated) { () -> String in
+                guard let path = Bundle.main.path(forResource: "OpenSourceNotice", ofType: "txt"),
+                      let s = try? String(contentsOfFile: path, encoding: .utf8) else {
+                    return "开源许可全文见应用包内 OpenSourceNotice.txt 与 LICENSE。"
+                }
+                return s
+            }.value
+            noticeText = loaded
+        }
     }
 
     private func creditRow(icon: String, title: String, by: String, desc: String, url: String?) -> some View {

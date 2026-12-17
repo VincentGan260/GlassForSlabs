@@ -154,6 +154,10 @@ struct RootView: View {
                 StartupNoticeView()
                     .interactiveDismissDisabled()
             }
+            .sheet(isPresented: $state.showWhatsNew) {
+                WhatsNewView()
+                    .interactiveDismissDisabled()
+            }
         }
     }
 

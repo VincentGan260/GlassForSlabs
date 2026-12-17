@@ -12,7 +12,15 @@ APPNAME="ZhiBanGlass"
 BUILD="$ROOT/build"
 VERSION="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
 # 输出位置默认在仓库上一级；CI 可用 ZB_OUT 重定向到工作区内以便上传产物。
-OUT="${ZB_OUT:-$ROOT/../直板也要玻璃_${VERSION}.ipa}"
+# ZB_MOCK_UPDATE=1 编译「模拟更新」测试包：检查更新固定返回假版本 v9.9.9，供验证弹窗/复制链接/下载进度。
+MOCK="${ZB_MOCK_UPDATE:-0}"
+OUT_SUFFIX=""
+SWIFT_DEFINES=""
+if [ "$MOCK" = "1" ]; then
+  OUT_SUFFIX="_模拟更新"
+  SWIFT_DEFINES="-D ZB_MOCK_UPDATE"
+fi
+OUT="${ZB_OUT:-$ROOT/../直板也要玻璃_${VERSION}${OUT_SUFFIX}.ipa}"
 
 mkdir -p "$BUILD/obj" "$BUILD/swiftobj" "$BUILD/Payload/$APPNAME.app"
 rm -f "$BUILD"/obj/*.o
@@ -30,7 +38,7 @@ done
 echo "== 2/5 编译 SwiftUI =="
 (cd "$BUILD/swiftobj" && rm -f ./*.o && xcrun swiftc -sdk "$SDK" -target "$TARGET" -parse-as-library -O \
   -I "$ROOT/Sources/ObjC" -I "$ROOT/Sources/ObjC/IoSBosed" -import-objc-header "$ROOT/Sources/ZhiBanGlass-Bridging-Header.h" \
-  -module-name "$APPNAME" -Xfrontend -disable-sandbox -c "$ROOT"/Sources/Swift/*.swift)
+  -module-name "$APPNAME" ${=SWIFT_DEFINES} -Xfrontend -disable-sandbox -c "$ROOT"/Sources/Swift/*.swift)
 
 echo "== 3/5 链接 =="
 APP="$BUILD/Payload/$APPNAME.app"
@@ -47,6 +55,8 @@ cp Resources/Info.plist "$APP/Info.plist"
 cp Resources/OpenSourceNotice.txt "$APP/OpenSourceNotice.txt"
 cp LICENSE "$APP/LICENSE"
 cp Resources/AppLogo.png "$APP/AppLogo.png"
+cp Resources/GitHubMark.png "$APP/GitHubMark.png"
+cp Resources/CoolapkIcon.png "$APP/CoolapkIcon.png"
 for ic in Resources/AppIcons/*.png; do
   [ -f "$ic" ] || continue
   base="$(basename "$ic" .png)"

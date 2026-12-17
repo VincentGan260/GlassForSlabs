@@ -3,7 +3,7 @@
 > 本文档写给后续接手本项目的 AI / 开发者。它记录项目结构、构建方式、模块契约、数据落盘位置、
 > 真机部署经验和已知技术债。**当前功能已由用户确认可用；除明确要求外，不要为了“整洁”顺手重构模块行为。**
 >
-> - 对应代码版本：v2.1（build 20），Bundle ID：`com.vct.glassforslabs`
+> - 对应代码版本：v2.1（build 21，紧急更新与 2.1 合并发布），Bundle ID：`com.vct.glassforslabs`
 > - 最低系统：iOS 26.0（arm64，仅 iPhone）
 > - 许可证：GPL-3.0-or-later
 > - 代码规模：Sources 约 1.3 万行（SwiftUI + Objective-C）
@@ -73,14 +73,14 @@ zsh scripts/build.sh
 4. 组装 app：`Resources/Info.plist`、`OpenSourceNotice.txt`、`LICENSE`、`AppLogo.png`；把 `Resources/AppIcons/*.png` 复制为 `ModuleIcon_<文件名>.png`；用 `actool` 编译 `Resources/AppIcon.icon`（要求生成 `Assets.car`）；复制 XHS profile、`AnimationManifest.json`、`NativeIconManifest.json`、`TabbarAnimation/`；合并图标信息到 Info.plist。
 5. ad-hoc 签名：默认用空的 `Resources/ZhiBanGlass.entitlements`（不含 App Groups；可用 `ZB_ENTITLEMENTS=/path/to/plist` 覆盖），然后打包。
 
-产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.ipa`，约 7.4 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
+产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.ipa`，约 7.6 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
 
 ### 版本号
 
 手动改 `Resources/Info.plist`：
 
 - `CFBundleShortVersionString`：当前 `2.1`
-- `CFBundleVersion`：当前 `20`
+- `CFBundleVersion`：当前 `21`（合并紧急更新后的构建号；v2.1 原为 build 20）
 
 升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
 
@@ -123,14 +123,17 @@ GlassForSlabs/
     ├── Swift/
     │   ├── ZhiBanGlassApp.swift        # @main，注入 AppState
     │   ├── Models.swift                # ModuleKind、ModuleAction、AppModule.all、AppState（统一分发/批量/偏好/调试参数）
-    │   ├── RootView.swift              # 首页列表、批量选择模式、启动免责声明页
+    │   ├── RootView.swift              # 首页列表、批量选择模式、启动免责声明页、新功能卡片弹窗宿主
     │   ├── ModuleDetailView.swift      # 模块详情：开关、检查、模式选择、日志、TikTok 禁用提示
-    │   ├── AboutView.swift             # 关于页、利用链切换、沙盒 Token 页、沙盒设置页、备份与恢复入口
+    │   ├── AboutView.swift             # 关于页（软件信息卡片 + GitHub 仓库链接 + 检查更新）、利用链切换、沙盒 Token 页、沙盒设置页、备份与恢复入口
     │   ├── FAQView.swift               # 常见问题/自查/兼容性/安装指南等长文案与检测 UI（555 行）
     │   ├── Diagnostics.swift           # 日志落盘、诊断报告导出（8 个章节）
     │   ├── BackupStore.swift           # 备份镜像/导出导入/启动回填逻辑（v2.1 新增）
     │   ├── BackupView.swift            # 备份与恢复页面（v2.1 新增）
-    │   └── SourcesView.swift           # 来源与致谢
+    │   ├── UpdateChecker.swift         # GitHub Release 检查更新、版本比较、IPA 下载器（v2.1 build 21 新增）
+    │   ├── UpdateSheet.swift           # 发现新版本弹窗：说明、复制链接、带进度下载（v2.1 build 21 新增）
+    │   ├── WhatsNewView.swift          # 升级后「新功能」卡片弹窗，含严禁倒卖提示（v2.1 build 21 新增）
+    │   └── SourcesView.swift           # 来源与致谢（软件信息卡片已移到 AboutView；保留 DisclosureGroup 卡片展开形式，开源声明异步读取、不启用 textSelection）。注意 v2.1 build 21 起内置检查更新/下载 IPA 会访问 GitHub，隐私文案统一为「不含第三方广告/统计/联网 SDK，仅手动更新时访问 GitHub，不上传配置或个人信息」，不要再写「不联网」
     └── ObjC/
         ├── IoSBosed/                   # 沙盒逃逸 + 模块分发框架（见第 4 节）
         ├── ZBStores.h                  # 所有 store 的对外接口与 ZBResult
@@ -364,10 +367,12 @@ SwiftUI（RootView / ModuleDetailView）
 | `ZBBackupMirrorEnabled` | YES 时启用 iCloud 云盘备份镜像（默认关闭） |
 | `ZBBackupMirrorBootstrapped` | 首次成功连接云端并完成回填/检查后置 YES，避免重复回填已还原的旧备份 |
 | `ZBStartupNoticeAcknowledged` | 首次使用免责声明是否已确认 |
+| `ZBWhatsNewSeenVersion` | 已展示过「新版本新功能」卡片弹窗的版本号（v2.1 build 21 新增，升级版本后重新弹出一次） |
 
 ### 7.4 诊断导出与页面入口
 
-- 首页右上角「关于」→ 常见问题与自查、兼容性、安装指南、利用链切换、沙盒 Token、沙盒设置、备份与恢复、导出日志、来源与致谢。
+- 首页右上角「关于」→ 软件信息卡片（GitHub 仓库链接、酷安主页链接（https://www.coolapk.com/u/2247624，图标 Resources/CoolapkIcon.png））、常见问题与自查、兼容性、安装指南、检查更新（GitHub Release，可复制下载链接/带进度下载 IPA 到 `Documents/Updates/`）、利用链切换、沙盒 Token、沙盒设置、备份与恢复、导出日志、来源与致谢。
+- 升级到新版本后首次启动弹出 `WhatsNewView`（每个版本一次，确认后写入 `ZBWhatsNewSeenVersion`），强调严禁倒卖；首次安装先过免责声明再弹出。
 - `ModuleDetailView`：进入页面即 inspect；模式切换会重新 inspect；运行中会禁用相关按钮/开关；日志默认显示末尾 1800 字，可展开全部。
 
 ---
@@ -431,7 +436,7 @@ SwiftUI（RootView / ModuleDetailView）
 ### 9.3 文案 / 版本 / 调试残留
 
 12. **版本号和文案硬编码**
-    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1（build 20）。
+    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1（build 21）。
     - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.2.0、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
 13. **调试入口残留**：`AppState.init` 的 `-zb-selftest`、`-zb-off` 启动参数仍在正式构建中（`Models.swift:236-258`）。历史上还曾有 `ZB_WECOM_TEST`、`runCommand:`、`ZBFeishuStore`，已在 2.7 删除；扫描时 `build/obj` 里出现过陈旧 `ExptInsert.o`，现已在 `build.sh` 中通过 `rm -f "$BUILD"/obj/*.o` 修复（当前 build/obj 仅剩 25 个正常 .o）。
 14. **构建脚本抑制警告**：`scripts/build.sh:26` 使用 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`，会掩盖格式串/ARC/废弃 API 问题；`Hotd0gShim.m` 大量使用 KVC（`valueForKey:@"scope"` 等）与 `performSelector:`，属于私有/脆弱用法，系统更新可能失效。

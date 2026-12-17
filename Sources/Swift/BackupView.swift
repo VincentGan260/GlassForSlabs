@@ -20,7 +20,6 @@ struct BackupView: View {
                 Text("Documents/Backups")
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
                 Text("可在「文件」App → 我的 iPhone → 直板也要玻璃 → Backups 中查看。卸载本工具会删除本机容器内的备份。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -59,8 +58,7 @@ struct BackupView: View {
                     Text(status.message)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
+                    }
                 Button {
                     runAsync { BackupStore.syncNow() }
                 } label: {
@@ -96,8 +94,7 @@ struct BackupView: View {
                     Text(resultText)
                         .font(.footnote)
                         .foregroundStyle(resultOK ? Color.primary : Color.orange)
-                        .textSelection(.enabled)
-                }
+                    }
             } header: {
                 Text("导出与导入")
             } footer: {
@@ -151,11 +148,9 @@ struct BackupView: View {
     }
 
     private func reloadStatus() {
-        DispatchQueue.global(qos: .utility).async {
-            let s = BackupStore.currentStatus()
-            DispatchQueue.main.async {
-                status = s
-            }
+        // 异步读取快照，不在主线程等待备份队列（避免云端授权阻塞时页面卡死）。
+        BackupStore.fetchStatus { snapshot in
+            status = snapshot
         }
     }
 

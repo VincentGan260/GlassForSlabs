@@ -222,14 +222,25 @@ struct OperationOutcome: Identifiable, Equatable {
 
 @MainActor
 final class AppState: ObservableObject {
+    /// 记录已展示过「新功能」卡片弹窗的版本号（跨版本保留，升级到新版本后重新弹出一次）。
+    static let whatsNewSeenKey = "ZBWhatsNewSeenVersion"
+
     @Published var outcomes: [String: OperationOutcome] = [:]
     @Published var logs: [String: String] = [:]
     @Published var running: Set<String> = []
     @Published var enabledStates: [String: Bool] = [:]
     @Published var showStartupNotice: Bool = !UserDefaults.standard.bool(forKey: "ZBStartupNoticeAcknowledged")
+    @Published var showWhatsNew: Bool = false
 
     init() {
         DiagnosticsCenter.recordLifecycle("App 启动")
+        // 更新到新版本后展示一次新功能卡片；首次安装若还有免责声明，等用户确认后再展示。
+        if showStartupNotice == false,
+           UserDefaults.standard.string(forKey: Self.whatsNewSeenKey) != UpdateVersion.currentStamp() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.showWhatsNew = true
+            }
+        }
         // 旧备份迁移会触发容器发现（含 XPC 同步等待），放到后台执行，不阻塞首帧。
         DispatchQueue.global(qos: .utility).async {
             // 清理旧版本 TikTok 探针遗留的样本目录（不再生成，仅清理旧残留）。
@@ -271,6 +282,18 @@ final class AppState: ObservableObject {
     func acknowledgeNotice() {
         UserDefaults.standard.set(true, forKey: "ZBStartupNoticeAcknowledged")
         showStartupNotice = false
+        // 首次使用先确认免责声明，再展示本版本的新功能卡片。
+        if UserDefaults.standard.string(forKey: Self.whatsNewSeenKey) != UpdateVersion.currentStamp() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.showWhatsNew = true
+            }
+        }
+    }
+
+    /// 关闭新功能卡片并记录当前版本，之后不再重复弹出（下次升级版本后重新弹出）。
+    func dismissWhatsNew() {
+        UserDefaults.standard.set(UpdateVersion.currentStamp(), forKey: Self.whatsNewSeenKey)
+        showWhatsNew = false
     }
 
     func isRunning(_ module: AppModule) -> Bool { running.contains(module.id) }

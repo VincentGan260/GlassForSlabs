@@ -71,14 +71,16 @@ enum BackupStore {
 
     // MARK: - 状态与控制
 
-    /// 读取缓存状态（不触发新的网络/授权请求）。
-    static func currentStatus() -> BackupMirrorStatus {
-        queue.sync {
+    /// 异步读取缓存状态（不阻塞调用线程，也不触发新的网络/授权请求）。
+    /// 使用 queue.async 而非 queue.sync：即使启动时的云盘授权仍在等待，也不会让界面等待锁。
+    static func fetchStatus(_ completion: @escaping (BackupMirrorStatus) -> Void) {
+        queue.async {
             let localCount = regularFiles(under: localRoot).count
             let cloudCount = cloudReady ? regularFiles(under: cloudBackupRoot).count : 0
-            return BackupMirrorStatus(enabled: isEnabled, cloudReady: cloudReady,
-                                      cloudPath: cloudFolder, localFiles: localCount,
-                                      cloudFiles: cloudCount, lastSync: lastSync, message: lastMessage)
+            let snapshot = BackupMirrorStatus(enabled: isEnabled, cloudReady: cloudReady,
+                                              cloudPath: cloudFolder, localFiles: localCount,
+                                              cloudFiles: cloudCount, lastSync: lastSync, message: lastMessage)
+            DispatchQueue.main.async { completion(snapshot) }
         }
     }
 

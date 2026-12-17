@@ -18,16 +18,145 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
+// MARK: - 应用图标
+
+/// 应用图标卡片（与来源与致谢页原先同款：圆角描边，资源缺失时回退 SF Symbol）。
+struct AppLogoMark: View {
+    var size: CGFloat = 60
+
+    var body: some View {
+        Group {
+            if let path = Bundle.main.path(forResource: "AppLogo", ofType: "png"),
+               let logo = UIImage(contentsOfFile: path) {
+                Image(uiImage: logo).resizable().scaledToFit()
+            } else {
+                Image(systemName: "switch.2").font(.title).foregroundStyle(.tint)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay {
+            RoundedRectangle(cornerRadius: size * 0.233, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// GitHub 猫头标志（资源缺失时回退 SF Symbol）。使用模板渲染以跟随链接配色。
+struct GitHubMarkIcon: View {
+    var body: some View {
+        Group {
+            if let path = Bundle.main.path(forResource: "GitHubMark", ofType: "png"),
+               let mark = UIImage(contentsOfFile: path) {
+                Image(uiImage: mark)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "link")
+            }
+        }
+        .foregroundStyle(.green)
+        .frame(width: 22, height: 22)
+        .frame(width: 24)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 酷安图标（资源缺失时回退 SF Symbol）。
+struct CoolapkIconView: View {
+    var body: some View {
+        Group {
+            if let path = Bundle.main.path(forResource: "CoolapkIcon", ofType: "png"),
+               let icon = UIImage(contentsOfFile: path) {
+                Image(uiImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .frame(width: 24)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - 关于
 
 struct AboutView: View {
     @AppStorage("ZBPreferWorseQuery") private var preferWorseQuery = false
+    @StateObject private var updater = UpdateChecker()
     @State private var statusOK = false
     @State private var statusDetail = ""
     @State private var probing = true
 
+    private var appVersion: String { UpdateVersion.current() }
+    private var appBuild: String { UpdateVersion.currentBuild() }
+
+    private var updateStatusColor: Color {
+        if updater.checking { return .secondary }
+        if updater.hasUpdateAvailable { return .green }
+        if updater.statusText.hasPrefix("检查失败") { return .orange }
+        return .secondary
+    }
+
     var body: some View {
         List {
+            Section {
+                HStack(spacing: 14) {
+                    AppLogoMark(size: 60)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("直板也要玻璃").font(.headline)
+                        Text("版本 \(appVersion)（\(appBuild)）")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Link(destination: UpdateChecker.repoURL) {
+                    HStack(spacing: 12) {
+                        GitHubMarkIcon()
+                        Text("GitHub 仓库")
+                            .foregroundStyle(.green)
+                        Spacer(minLength: 8)
+                        Text("VincentGan260/GlassForSlabs")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("GitHub 仓库 VincentGan260/GlassForSlabs")
+
+                Link(destination: UpdateChecker.coolapkURL) {
+                    HStack(spacing: 12) {
+                        CoolapkIconView()
+                        Text("酷安主页")
+                            .foregroundStyle(.green)
+                        Spacer(minLength: 8)
+                        Text("酷安 @2247624")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("酷安主页 2247624")
+            } footer: {
+                Text("配置仅在本机修改，不上传配置数据；仅在手动检查更新或下载 IPA 时访问 GitHub。")
+            }
+
             Section {
                 NavigationLink {
                     FAQView()
@@ -45,7 +174,41 @@ struct AboutView: View {
                     Label("安装指南", systemImage: "questionmark.circle")
                 }
             } footer: {
-                Text("直板也要玻璃 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") · 侧载安装 .ipa：默认 hotd0g，不需要 App Group；hotd0g 不可用时回退 worse_query（需要真实 App Group，且系统不高于 iOS 27.3 beta 1）。")
+                Text("侧载 .ipa 默认走 hotd0g，无需 App Group；worse_query 仅作回退，需真实 App Group 且系统不高于 iOS 27.3 beta 1。")
+            }
+
+            Section {
+                Button {
+                    updater.handleRowTap()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.tint)
+                            .frame(width: 24)
+                        Text("检查更新")
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        if updater.checking {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(updater.checking ? "正在检查…" : updater.statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(updateStatusColor)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(updater.checking)
+                .accessibilityLabel("检查更新")
+                .accessibilityValue(updater.checking ? "正在检查" : updater.statusText)
+            } header: {
+                Text("更新")
+            } footer: {
+                Text("从 GitHub Release 检查新版本，可复制下载链接或下载 IPA；IPA 无法直接安装，需用 SideStore 等重签。")
+                #if ZB_MOCK_UPDATE
+                Text("模拟更新测试包：检查更新固定返回假版本 v9.9.9，用于验证弹窗、复制链接与下载进度。")
+                #endif
             }
 
             Section {
@@ -116,6 +279,17 @@ struct AboutView: View {
         .navigationTitle("关于")
         .task {
             refreshStatus()
+        }
+        .sheet(item: $updater.availableRelease) { release in
+            UpdateSheet(release: release, checker: updater)
+        }
+        .alert("检查更新失败", isPresented: Binding(
+            get: { updater.errorMessage != nil },
+            set: { if !$0 { updater.errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(updater.errorMessage ?? "")
         }
     }
 
@@ -336,7 +510,7 @@ struct InstallGuideView: View {
         List {
             Section("侧载安装（免费签名 / SideStore / LiveContainer）") {
                 guideRow("1", "用 SideStore、LiveContainer 或证书工具对 IPA 重新签名后安装。")
-                guideRow("2", "本工具 v2.1 默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
+                guideRow("2", "本工具 v2.1（build 21）默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
                 guideRow("3", "此方式只走 hotd0g 主力通道，worse_query 不可用。")
             }
             Section("带 App Group 的签名（付费开发者证书）") {
