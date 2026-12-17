@@ -15,6 +15,7 @@ VERSION="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
 OUT="${ZB_OUT:-$ROOT/../直板也要玻璃_${VERSION}.ipa}"
 
 mkdir -p "$BUILD/obj" "$BUILD/swiftobj" "$BUILD/Payload/$APPNAME.app"
+rm -f "$BUILD"/obj/*.o
 
 echo "== 1/5 编译 Objective-C =="
 for f in Sources/ObjC/*.m Sources/ObjC/IoSBosed/*.m; do
@@ -62,13 +63,16 @@ cp Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png "$APP/AppIcon1024.
 cp Resources/XHS-activation-profile.json "$APP/XHS-activation-profile.json"
 cp Resources/XHS-phone-profile.json "$APP/XHS-phone-profile.json"
 cp Resources/AnimationManifest.json "$APP/AnimationManifest.json"
-if [ -d Resources/TikTokAB ]; then cp Resources/TikTokAB/*.bin "$APP/"; fi
 cp Resources/NativeIconManifest.json "$APP/NativeIconManifest.json"
 if [ -d Resources/TabbarAnimation ]; then cp -R Resources/TabbarAnimation "$APP/TabbarAnimation"; fi
 printf 'APPL????' > "$APP/PkgInfo"
 
 echo "== 5/5 签名 + 打包 =="
-codesign -f -s - --entitlements Resources/ZhiBanGlass.entitlements "$APP"
+# 默认 entitlements 为空（不含 App Groups），避免免费重签冲突导致白屏/黑屏；
+# 需要 worse_query 的高级签名可用 ZB_ENTITLEMENTS 指向自己的 entitlements。
+ENTITLEMENTS="${ZB_ENTITLEMENTS:-Resources/ZhiBanGlass.entitlements}"
+if [ ! -f "$ENTITLEMENTS" ]; then echo "entitlements not found: $ENTITLEMENTS" >&2; exit 1; fi
+codesign -f -s - --entitlements "$ENTITLEMENTS" "$APP"
 codesign -dv "$APP" 2>&1 | head -5 || true
 rm -f "$OUT"
 (cd "$BUILD" && zip -qry "$OUT" "Payload")

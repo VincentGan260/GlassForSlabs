@@ -1,0 +1,504 @@
+# AGENTS.md · 直板也要玻璃（GlassForSlabs）AI 项目指南
+
+> 本文档写给后续接手本项目的 AI / 开发者。它记录项目结构、构建方式、模块契约、数据落盘位置、
+> 真机部署经验和已知技术债。**当前功能已由用户确认可用；除明确要求外，不要为了“整洁”顺手重构模块行为。**
+>
+> - 对应代码版本：v2.1（build 20），Bundle ID：`com.vct.glassforslabs`
+> - 最低系统：iOS 26.0（arm64，仅 iPhone）
+> - 许可证：GPL-3.0-or-later
+> - 代码规模：Sources 约 1.3 万行（SwiftUI + Objective-C）
+
+---
+
+## 1. 项目定位
+
+「直板也要玻璃」是面向直板 iPhone 的液态玻璃设置工具。它不注入 dylib、不越狱，而是：
+
+1. 通过沙盒逃逸利用链（优先 hotd0g，回退 worse_query）取得目标 App 数据容器的访问权；
+2. 改写目标 App 本地配置（plist / JSON / MMKV / NSKeyedArchiver / 自定义二进制）；
+3. 启用目标 App 自身已有的液态玻璃界面样式。
+
+包含 12 个模块入口（11 个 `ModuleKind`，B 站拆成国内/国际两个）：
+
+| moduleID | App | Bundle ID |
+| --- | --- | --- |
+| `qq` | QQ | `com.tencent.mqq` |
+| `wechat` | 微信 | `com.tencent.xin` |
+| `wecom` | 企业微信 | `com.tencent.ww` |
+| `x` | X | `com.atebits.Tweetie2` |
+| `jd` | 京东 | `com.360buy.jdmobile` |
+| `weibo` | 微博 | `com.sina.weibo` |
+| `taobao` | 淘宝 | `com.taobao.taobao4iphone` |
+| `bili` | 哔哩哔哩（国内版） | `tv.danmaku.bilianime` |
+| `biliIntl` | bilibili（国际版） | `com.bilibili.inter` |
+| `dp` | 大众点评 | `com.dianping.dpscope` |
+| `xhs` | 小红书 | `com.xingin.discover` |
+| `tiktok` | TikTok（当前仅只读检查，不写入） | `com.zhiliaoapp.musically` |
+
+按用户要求，拼多多、美团未纳入（`ZBStores.h` 有注明）。
+
+### 使用侧硬约束（会直接影响用户）
+
+- 操作前必须**完全退出目标 App**，否则旧配置可能被写回。
+- 备份默认保存在**本 App 容器**的 `Documents/Backups/`；卸载本工具、换签名或换 Bundle ID 会导致容器内备份丢失。可在「关于 → 备份与恢复」开启 iCloud 云盘镜像（需用户手动开启，默认关闭）或导出 `.zbbackup` 备份包；镜像会把备份复制到 `iCloud 云盘/直板也要玻璃备份/Backups`，首次连上云端时若本地为空会自动回填。
+- 重签安装时：保持原 Bundle ID、保持官方 IPA 结构；v2.1 默认 entitlements 为空（不含 App Groups），重签时保持留空即可。
+- 开启后很多模块会冻结目标文件或缓存以防目标 App 写回；关闭/还原时解冻。
+
+---
+
+## 2. 构建、CI 与产物
+
+### 环境
+
+- macOS + 含 iOS 26 SDK 的 Xcode（本机默认 `/Applications/Xcode.app`，Xcode 27.3 / iOS SDK 27.3）。
+- 命令行工具默认可能是 CommandLineTools，`scripts/build.sh` 内会 `export DEVELOPER_DIR`；手动调用 `xcrun` 前也需：
+  ```sh
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  ```
+- 目标：`arm64-apple-ios26.0`，最低版本 26.0。仅支持 iOS 26+。
+
+### 构建命令
+
+```sh
+cd /Users/Vincent/Desktop/LiquidGlassApp/GlassForSlabs
+zsh scripts/build.sh
+```
+
+`build.sh` 的 5 个阶段：
+
+1. 编译 `Sources/ObjC/*.m` 与 `Sources/ObjC/IoSBosed/*.m` 到 `build/obj/`（每次先 `rm -f build/obj/*.o` 防止陈旧目标文件被链接）；参数含
+   `-fobjc-arc -fmodules -O2`，并关闭 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`。
+2. 用 `swiftc` 编译 `Sources/Swift/*.swift`（`-parse-as-library -O -import-objc-header Sources/ZhiBanGlass-Bridging-Header.h`，`build/swiftobj` 每次清空）。
+3. 链接生成 `build/Payload/ZhiBanGlass.app/ZhiBanGlass`，链接 UIKit / SwiftUI / Foundation / Security / FileProvider / CoreGraphics / Combine / `-lz` / `-lobjc`。
+4. 组装 app：`Resources/Info.plist`、`OpenSourceNotice.txt`、`LICENSE`、`AppLogo.png`；把 `Resources/AppIcons/*.png` 复制为 `ModuleIcon_<文件名>.png`；用 `actool` 编译 `Resources/AppIcon.icon`（要求生成 `Assets.car`）；复制 XHS profile、`AnimationManifest.json`、`NativeIconManifest.json`、`TabbarAnimation/`；合并图标信息到 Info.plist。
+5. ad-hoc 签名：默认用空的 `Resources/ZhiBanGlass.entitlements`（不含 App Groups；可用 `ZB_ENTITLEMENTS=/path/to/plist` 覆盖），然后打包。
+
+产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.ipa`，约 7.4 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
+
+### 版本号
+
+手动改 `Resources/Info.plist`：
+
+- `CFBundleShortVersionString`：当前 `2.1`
+- `CFBundleVersion`：当前 `20`
+
+升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
+
+### CI（.github/workflows/ci.yml）
+
+macOS runner，选择 latest-stable Xcode；先做 IoSBosed 头文件语法门禁（单独编译 `#import "IoSBosed.h"`），再跑 `./scripts/build.sh` 并上传 IPA artifact。没有单元测试。
+
+### 本地调试入口（现存调试代码）
+
+`Models.swift` 的 `AppState.init` 支持启动参数：
+
+- `-zb-selftest <模块序号>`：启动 1 秒后自动对第 N 个模块执行 inspect
+- `-zb-off <模块序号>`：启动 1 秒后自动 restore 并清掉开关偏好
+
+仅用于排障，输出走 `print`。属于技术债，见第 9 节。
+
+---
+
+## 3. 代码地图
+
+```
+GlassForSlabs/
+├── AGENTS.md                     # 本文档
+├── README.md                     # 用户向说明（功能表、自查表、构建说明）
+├── LICENSE                       # GPL-3.0
+├── scripts/build.sh              # 唯一构建脚本（zsh）
+├── .github/workflows/ci.yml      # 头文件检查 + 构建 + artifact
+├── docs/home-v2.png              # README 截图
+├── Resources/
+│   ├── Info.plist                # 版本、Bundle ID、UIFileSharingEnabled、竖屏
+│   ├── ZhiBanGlass.entitlements  # 默认空字典（不含 App Groups，防止重签白屏/黑屏）
+│   ├── AppIcon.icon/             # Icon Composer 源文件
+│   ├── Assets.xcassets/          # 图标 png 备份
+│   ├── AppIcons/<id>.png         # 模块图标，打包成 ModuleIcon_<id>.png
+│   ├── XHS-activation-profile.json / XHS-phone-profile.json  # 小红书全局版/直板优化配置基线
+│   ├── AnimationManifest.json / NativeIconManifest.json / TabbarAnimation/
+│   └── OpenSourceNotice.txt
+└── Sources/
+    ├── ZhiBanGlass-Bridging-Header.h   # Swift 桥接头，导入 IoSBosed.h 等
+    ├── Swift/
+    │   ├── ZhiBanGlassApp.swift        # @main，注入 AppState
+    │   ├── Models.swift                # ModuleKind、ModuleAction、AppModule.all、AppState（统一分发/批量/偏好/调试参数）
+    │   ├── RootView.swift              # 首页列表、批量选择模式、启动免责声明页
+    │   ├── ModuleDetailView.swift      # 模块详情：开关、检查、模式选择、日志、TikTok 禁用提示
+    │   ├── AboutView.swift             # 关于页、利用链切换、沙盒 Token 页、沙盒设置页、备份与恢复入口
+    │   ├── FAQView.swift               # 常见问题/自查/兼容性/安装指南等长文案与检测 UI（555 行）
+    │   ├── Diagnostics.swift           # 日志落盘、诊断报告导出（8 个章节）
+    │   ├── BackupStore.swift           # 备份镜像/导出导入/启动回填逻辑（v2.1 新增）
+    │   ├── BackupView.swift            # 备份与恢复页面（v2.1 新增）
+    │   └── SourcesView.swift           # 来源与致谢
+    └── ObjC/
+        ├── IoSBosed/                   # 沙盒逃逸 + 模块分发框架（见第 4 节）
+        ├── ZBStores.h                  # 所有 store 的对外接口与 ZBResult
+        ├── ZBStoreCommon.m             # ZBRes/ZBErrText/MD5/SHA256/ZBEnumerate/ZBBackupDir/ZBWritePreserve/ZBMigrateLegacyBackups/ZBCloudDriveGrant
+        ├── ZBBackend.h/.m              # 容器定位、授权委托、日志、文件工具、冻结
+        ├── Hotd0gShim.h/.m             # hotd0g 逃逸实现（1349 行，私有 API / KVC 大量）
+        ├── worse_query_legacy.h/.m     # worse_query 回退实现
+        ├── PBWire.h/.m                 # protobuf 线格式编解码
+        ├── WCSandbox.h/.m / WBSandbox.h/.m  # 微信/微博侧沙盒辅助（上游适配）
+        ├── ExptStore.h/.m              # 微信实验缓存备份读写
+        ├── WCLabExptEngine.h/.m        # 微信实验缓存引擎（WCLab 上游，1142 行）
+        ├── WBABStore.h/.m              # 微博 WBAB2 实验表（WBDuoGlass 上游，737 行）
+        ├── ZBQQStore.m / ZBWeChatStore.m / ZBWeComStore.m / ZBXStore.m / ZBJDStore.m
+        ├── ZBWeiboStore.m / ZBTaobaoStore.m / ZBBiliStore.m / ZBDPStore.m
+        ├── ZBXHSStore.m / ZBTikTokStore.m
+        └── ZBWeComStore.m、ZBXHSStore.m 与 ZBTikTokStore.m 为最近改动较大的模块
+```
+
+文件规模（当前）：`Hotd0gShim.m` 1349、`WCLabExptEngine.m` 1142、`ZBXHSStore.m` 796、`WBABStore.m` 737、`ZBJDStore.m` 608、`ZBQQStore.m` 547、`ZBBackend.m` 556、`FAQView.swift` 555、`ZBTikTokStore.m` 485、`ZBWeComStore.m` 444、`ZBXStore.m` 443、`ZBTaobaoStore.m` 410、`BackupStore.swift` 366、`AboutView.swift` 369、`BackupView.swift` 224。
+
+---
+
+## 4. 架构总览
+
+### 4.1 调用链
+
+```
+SwiftUI（RootView / ModuleDetailView）
+  └─ AppState.run(module, action, option)            // Models.swift，主线程只做状态；实际任务在 global queue
+       ├─ ISBContext(forModuleID:bundleID:variant:)
+       ├─ ISBModuleRegistry.perform(action.isbAction, moduleID: module.id, context: ctx)
+       │    └─ ISBBuiltinModules(+load 注册的 handler)
+       │         └─ ZB*Store 类方法（统一传 NSMutableString *log）
+       │              ├─ 容器定位（ZBBackend / 各沙盒辅助）
+       │              ├─ 申请路径授权（ISBBridge.openPath → hotd0g / worse_query provider）
+       │              └─ 读写目标 App 配置、备份、冻结/解冻
+       └─ 返回 ISBResult（= ZBResult：ok / message / log / info["enabled"]）
+            └─ DiagnosticsCenter.record(...) → Documents/Logs/last_<id>.log，失败追加 zb_failures.log
+            └─ 主线程更新 outcomes/logs/enabledStates，并写 UserDefaults "ZBEnabled_<id>"
+```
+
+**Swift 侧不按 `ModuleKind` 写 switch 分发**，新增模块只需在 ObjC 注册表登记，Swift 通过 `moduleID` 字符串统一调度。`ModuleAction.isbAction` 映射：inspect / enable / disable / restore → `ISBAction` 同值。
+
+### 4.2 动作语义（`ISBAction`）
+
+| 动作 | 语义 |
+| --- | --- |
+| `inspect` | 只读检查当前状态，`ZBResult.info["enabled"]` 表示是否已开启（约定，影响 UI 开关回显与 `ZBEnabled_<id>` 写入） |
+| `enable` | 写入开启配置；有变体的模块使用 `ctx.variant`（小红书、TikTok） |
+| `disable` | 「关闭但不还原备份」；仅 `supportsDisable:YES` 的模块可用（目前注册为 YES：qq/wechat/x/jd/weibo/taobao/wecom/xhs；bili/biliIntl/dp/tiktok 为 NO） |
+| `restore` | 还原到首次操作前保存的原始状态；找不到备份时各 store 自行兜底或报错 |
+
+关闭开关时的逻辑（`AppState.setToggle`）：先执行 `.restore`；失败后若 `ISBModuleRegistry.supportsDisable(moduleID)` 为真，再执行 `.disable`。
+
+`ISBContext` 字段：
+
+- `moduleID`：对应 `AppModule.id`
+- `bundleID`：固定包名模块（bili/biliIntl）由 `AppModule.bundleID` 传入，其余为 nil，store 自行定位
+- `variant`：xhs 0=全局版 / 1=直板优化版；tiktok 已改为只读检查、无变体（enable 仍被注册表拒绝）。批量操作中 `batchOption` 对 xhs 取 1，其余 0。
+- `log`：日志缓冲（`NSMutableString`）
+- `backupDir` 与 `containerPath` 为懒求值属性；**目前各 store 没有使用 `ctx.backupDir` / `ctx.containerPath`**（见技术债：`backupDir` 会生成小写 `Backups/wecom`，与实际的 `Backups/WeCom` 不一致，不要误用）。
+
+### 4.3 IoSBosed（自研“沙盒 + 模块”小框架，命名仿 LSPosed）
+
+`Sources/ObjC/IoSBosed/`：
+
+- `IoSBosed.h`：umbrella header，`typedef ZBResult ISBResult`，`ISBRes()` 构造；导入 Provider/Bridge/Context/Module。
+- `ISBEscapeProvider.h/.m`：逃逸后端协议（`identifier`、`priority`、`canHandlePath:`、`grantPath:`）及三个内置 provider：
+  1. `ISBHotd0gPhotosProvider`（priority 100）：hotd0g PhotosFileProvider 相对穿越，处理 `/private/var/mobile/Containers/` 子树；
+  2. `ISBHotd0gFidProvider`（priority 90）：hotd0g LocalStorage `fid=<inode>` 路由，跳过 Containers 子树；
+  3. `ISBWorseQueryProvider`（priority 10）：App Group 回退，iOS 27.3 beta2 起已被系统修补，仅兜底。
+- `ISBBridge.h/.m`：门面 + 授权缓存。`openPath:` 归一化路径 → 查 `_grantCache` → 查已授权祖先目录复用 → 按 priority 遍历 provider（`@synchronized(_cacheToken)` 内）→ 缓存 handle。`resetGrantCache` 释放句柄并清空缓存（“关于 → 沙盒 Token”页也会调用）。`isWorseQueryOnly` 读 `NSUserDefaults ZBPreferWorseQuery`。`ISBScope` 封装 path/route/handle，不提供手动释放。
+- `ISBContext.h/.m`：动作上下文。
+- `ISBModule.h/.m`：`ISBModuleRegistry` 注册表（`moduleID → handler`、`bundleID → moduleID`、`supportsDisable`），`@synchronized(gLock)` 保护。
+- `ISBBuiltinModules.m`：`+load` 中注册全部内置模块的 handler，统一转发到 `ZB*Store`；特殊分支：
+  - bili/biliIntl：要求 `ctx.bundleID` 非空，inspect / enable / disable=restore / restore；
+  - dp：disable 与 restore 都走 `restoreLog:`；
+  - xhs：enable 走 `applyMode:ctx.variant`，disable 走 `disableLog:`（无备份时兜底关闭），restore 走 `restoreLog:`；
+  - tiktok：enable 被直接拒绝（“TikTok 液态玻璃暂不生效，本次未写入任何文件”），inspect 走只读扫描（不写任何文件），disable/restore 走 `restoreLog:`；
+  - wecom：标准四连，但关闭时 Swift 先走 restore，无备份才 disable 追加 1。
+
+### 4.4 ZBBackend 与文件/权限原语
+
+- 容器定位：`ZBBackend.containerForBundle:log:`（完整：容器列表直读 → LSApplicationProxy → container_query → inode 扫描）与 `fastContainerForBundle:log:`（不扫 inode）。
+- `ZBBackend.grantAccess:` 目前委托 `ISBBridge` 的授权逻辑；`releaseAccess:` 是**空实现**（仍被 QQ / B站 / DP / WCSandbox / WBSandbox 调用）。
+- 文件辅助：`ZBReadData`、`ZBWriteData`、`ZBWriteDataAtomic`（临时文件 + rename，失败回退直接覆盖）、`ZBFileExists`、`ZBIsDirectory`、`ZBSetFrozen` / `ZBIsFrozen`（`UF_IMMUTABLE` + chmod 0444 / 0 + 0644）、`ZBNormalizePath`、`ZBTimestamp`。
+- `ZBDebugLog`：格式化后写入本 App `Documents/zb_debug.log`，并 NSLog；当前实现每行都做 O(文件大小) 读改写并持锁（性能/并发债）。
+- 微信/微博的容器与文件访问另有 `WCSandbox` / `WBSandbox` / `ExptStore` / `WBABStore` 等上游适配层，部分与主路由平行。
+
+---
+
+## 5. 沙盒路由与签名前提
+
+| 路线 | 条件 | 用途 |
+| --- | --- | --- |
+| hotd0g（PhotosFileProvider） | VoiceShortcuts XPC 可响应 + iCloud 云盘书签载体；「文件」App 可用相关路径 | 主路线，优先处理 `/var/mobile/Containers/` 下目标容器路径；无需 App Group |
+| hotd0g（LocalStorage fid） | 「我的 iPhone」本地存储可用 | 处理 Containers 之外的路径（如 App Group/共享容器） |
+| worse_query | 系统 ≤ iOS 27.3 beta 1，且当前签名含**真实可用** App Group；需在关于页把利用链切成 worse_query 或 hotd0g 失败时回退 | 老系统兜底；iOS 27.3 beta2+ 已修补 |
+
+- 授权缓存按进程生命周期复用，子路径复用祖先授权；切换利用链或点「清空授权缓存」后重新申请。
+- 常见失败诊断值：`no carrier` / `no carrier bookmark`（iCloud 云盘/书签载体失败）、`getVoiceShortcuts` / `resolveBookmarkData` 8 秒超时、`grant failed`、`当前签名不含 App Group`。
+- 关于页「沙盒设置」可切换利用链（写 `ZBPreferWorseQuery`）；「沙盒 Token」页展示已缓存路径与 handle，并可清空。
+- 启动时后台会依次执行 `ZBMigrateLegacyBackups()`（更换 Bundle ID 后把旧 App 容器 `Documents/Backups` 迁到新容器，只补缺不覆盖）与 `BackupStore.startupIfEnabled()`（开启了 iCloud 云盘镜像时检查云端、首次回填并同步）；均会触发容器发现/XPC/授权等待，放在后台队列以免阻塞首帧。
+- `ZBCloudDriveGrant(path)`（`ZBStoreCommon.m`）：给备份镜像申请 iCloud 云盘目录访问权；非 worse_query-only 时优先 `hd_grant` 书签路由，失败回退 `ZBBackend.grantAccess:`。可能阻塞数秒，只能在后台线程调用。
+
+---
+
+## 6. 各模块实现与落盘细节
+
+> 目标 App 版本/机型判断大量写死在 store 或 profile 里；修改前先用当前目标 App 二进制/配置复核。
+> 所有模块操作前必须先完全退出目标 App。
+
+### qq（`ZBQQStore.m`）
+- 目标文件：`Library/Preferences/com.tencent.mqq.plist`，按账号写布尔键 `qq_liquid_glass_enabled_<uin>`（QQ 9.3.95 的 NSUserDefaults 开关）。
+- 兼容双写旧版 MMKV：`Documents/mmkv/<uin>_mmkv.UnitedConfig.storage` 中的 `qq_liquid_glass_enabled_key_switch`（文件内有自实现 varint/MMKV 编码）。
+- 备份：`Documents/Backups/QQ`；按账号保存原始状态并还原。
+- 版本前提：QQ 9.3.95 需 iOS 27+、非 SE 机型。
+
+### wechat（`ZBWeChatStore.m` + `ExptStore` + `WCLabExptEngine.m` + `WCSandbox.m`）
+- 定位微信容器后读取 `Library/Caches/<账号哈希>/mmexpt`（`exptappkey.cache` / `exptappitem.cache`），复用 WCLab 实验缓存引擎。
+- 关键实验键：`clicfg_ios26_redesign_enabled`（液态玻璃界面），同时处理 Duo 搜索样式相关键；按账号缓存。
+- 开启后锁定当前账号缓存（防微信回写），还原时解锁。
+- 备份：`Documents/Backups/WeChat`（首次操作保存原始状态快照）。
+
+### wecom（`ZBWeComStore.m`）
+- 目标：`Documents/MMappedKV/mmkv.default` 与 `mmkv.default.crc`（各 16384 B，mmap 映射，写入不改变文件大小）。
+- 原理：企业微信 5.0.16（SDK 27）在非折叠屏启动时由 `WWKSolariumCompatibility` 把 UIKit Solarium 标志改回 0；在 WeAppCoreSDK MemoryMappedKV 末尾追加 `WWKLegacyUIKitAppearanceForceEnabled`（int32 varint：-1 关闭旧外观回退 / 1 强制回退 / 缺失跟随设备），并重算 `.crc`（128 B MMKVMetaInfo：crcDigest、version=4、sequence、actualSize 等）。
+- 备份：单份基线 `Documents/Backups/WeCom/state.plist`，记录 container / data / meta 并**绑定当前容器**；首次写入或容器变化（旧基线归档为 `state-stale-*.plist`）时建立。
+- 关闭/还原：不再整文件覆盖，只在日志末尾追加 `ForceEnabled=1`，保留企业微信后来追加的其他配置条目。
+- 还原前校验容器；health 检查校验 CRC 与 actualSize。
+- 已删除旧的 `ZB_WECOM_TEST` 调试入口、`runCommand:` 和探针代码。关闭时若 Swift 先走 restore 失败且 supportsDisable=YES 才走 disable（追加 1）。
+
+### x（`ZBXStore.m`）
+- 目标：`Documents/com.twitter.TFSFeatureSwitches.config`（NSKeyedArchiver 归档）。按 `app.featureswitches.4.<accountID>` 读改写 `overrideConfig.values.ios_liquid_glass_redesign_enabled = true`，另写 `dummy_test1` 校验标记；按 X 12.52 读取链，override 优先级高于服务端 config 与内嵌默认值；只开主开关，不启 quick composer / post zoom 等子开关。
+- `Library/Preferences/com.atebits.Tweetie2.plist` 的 `T1LiquidGlassRedesignPersistedGate` 仅兼容 12.51 及更早，12.52 不再读取。
+- 按账号独立判断；备份 `Documents/Backups/X`。
+
+### jd（`ZBJDStore.m`）
+- 同时写三处（适配京东 16.2.50 / 玻璃助手 1.5.6 模型）：
+  1. 主题缓存 `Library/Caches/JDUCTheme/JDThemeAssistant_currentCustomThemeInfo.plist`（`result` 的 navType / navStyle / nextNavType / nextNavStyle）；
+  2. 灰度 `Library/Caches/JDMobileConfig/JDMobileConfigFile.plist`（`GlassEffectAdapter.Switch.enable`、`JDTabBar.AINavStartVersion.value`）；
+  3. 偏好 `Library/Preferences/com.360buy.jdmobile.plist`（`JDTabBar_theme_nextNavType` 导航字典）。
+- 版本号从偏好 plist 的 `com.jd.kll.appVersion` 等键读取；开启时启动版本写当前版本串，关闭写 `0.0.0`。读不到有效版本则报错（要求先打开京东一次并退出）。
+- 开启时只对灰度文件及其目录标记不可变；备份：`Documents/Backups/JD/OriginalSettings-<md5(identity)>.plist`；还原只恢复首次保存的字段。
+- 作用于当前京东安装，不区分账号。
+
+### weibo（`ZBWeiboStore.m` + `WBABStore.m`，WBDuoGlass 上游）
+- 适配微博 16.12.1（WBAB2 SDK）：登录时只读 `Library/Preferences/<uid>_WBAB2Configuration.plist`（uid 来自 `com.sina.weibo.plist` 的 `WBLatestAccountUserID`），未登录读 `WBAB2GlobalConfiguration.plist`；当前账号配置缺失时补建。
+- 写两字典：`WBAB2ServerABDictionaryConfiguration` 与最高优先级的 `1612010_WBAB2DataManual`：`p_current_liquidGlass_tab_enable` 写字符串 `"true"`，`feature_use_liquidGlass_tab_disable` 写 `"false"`；并从版本字典 `WBAB2ServerValidVersionConfiguration` 移除这两个键（值大于 `"GC1"` 会使实验失效）。旧版键 `p_feed_detail_dyna_bottom_bar_glass_search_enable`、`p_enable_feed_detail_glass_height` 仅在原文件已存在时更新。
+- 写入后冻结缓存文件；首次操作保存逐文件快照（`WBABStore` 备份目录 `Documents/Backups/WBDuoGlass/<时间戳>`，另用 UserDefaults 保存路径键快照）。该路径名为上游遗留，不要改成 `Backups/Weibo`，否则旧备份失效。
+
+### taobao（`ZBTaobaoStore.m`）
+- 改 `Documents/orange_storage/orange_config_<a>_<b>_TBUIKitConfig.json` 与 `orange_launch_configs_<a>_<b>.json`（按配置文件名定位并替换对应对象）。
+- 开启值：`DeprecatedSystemTabV2`、`enableIPadCustomTabBar`、`enableFoldableCustomTabBar` = 字符串 `"false"`；`enableLiquidGlassOverlayTouchPriority`、`enablePreserveSystemTabbarContainer`、`enableSystemTabBarStackedLayout` = 字符串 `"true"`；关闭写默认值。
+- 首次写入前完整备份到 `Documents/Backups/Taobao/manifest.plist`；不区分账号。
+
+### bili / biliIntl（`ZBBiliStore.m`，移植自 Bilibili-GlassHelper）
+- 包名由 `ctx.bundleID` 显式传入（国内版 `tv.danmaku.bilianime`，国际版 `com.bilibili.inter`）；模块配置缺包名直接报错。
+- 改目标 App `Library/Preferences/dd_core_data.plist`：`dd.adaptive_layout.enabled` 写 true；把 `iPhone19,4`（兼容项）与 `999999` 写入 `adaptive_layout.ios_models`；同时 pin `prod_version` 与 JSON `v` = 999999。
+- 备份保存在**目标 App 内**：`Library/Preferences/dd_core_data.glassbackup.plist`；写入前校验结构、回读校验，失败自动回滚。
+- `supportsDisable:NO`，disable 与 restore 都走 `performBundle:restore:YES`。
+
+### dp（`ZBDPStore.m`，移植自 DP-GlassHelper）
+- 定位并补丁 `Documents/com.cipstorage.archiver/public/dp_halo_config_storage/com.tumblr.TMDiskCache./Halo_cip_key_newparam`：把 `enable_home_liquid_tabbar` 从 false 改为 true（仅首页底栏）。
+- 备份：`Documents/Backups/DP/Halo_backup_original.bplist`（+ `backup_meta.plist` 记录 target / base / backupDate）。
+- 补丁后 `ZBSetFrozen` 标记目标文件不可改（`UF_IMMUTABLE`），还原时自动解冻；`supportsDisable:NO`。
+- 注意：`ZBDPStore.m:33` 有未使用的全局 `static NSMutableString *ZBDPCurrentLog = nil;`（技术债）。
+
+### xhs（`ZBXHSStore.m`，719 行，配置基线来自 Resources 下两份 JSON profile）
+- 目标：`Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation`（JSON）与
+  `.../KVPairs/specialCharacter/c79ecfc23ec6bfdefa17a0faa8d3e7aa`（+ `.crc`，MMKV v3）。
+- 同时写 representation JSON 与 MMKV：打开玻璃开关，并把家族通用前缀（`iPhone` / `iPad` / `iPod`，由 `XHSFamilyPrefix` 生成）写入折叠机型数组 `ios_device_foldable_arr`（JSON 为原生字符串数组，MMKV 为 NSKeyedArchiver 归档），`ios_device_foldable_use_once = true`——9.59.1 中全局玻璃与原生底栏玻璃都要求 `XYDevice.isFoldable` 为真；不写具体机型名，不锁死机型。
+- 模式：`variant=0` 全局版（`XHS-activation-profile.json`，打开全部已识别开关）；`variant=1` 直板优化版（`XHS-phone-profile.json`，关闭笔记/搜索/视频等 Duo 布局开关；**界面默认与批量默认都是 1**）。
+- 写入前校验 JSON 与 MMKV 一致性、CRC、序列号；失败回滚。
+- 备份：`Documents/Backups/XHS/state.plist`（绑定容器，容器变化时旧基线归档为 `state-stale-*`）；`disableLog:` 为无备份时的兜底关闭（写关闭值并移除当前机型折叠匹配项）。
+- 防回写：早期实现曾对 representation JSON、MMKV 与 `.crc` 调用 `ZBSetFrozen` 锁定（`UF_IMMUTABLE` + 去写位），但小红书启动时需要以 `O_RDWR` 打开并 mmap MMKV；文件不可写会导致加载失败、玻璃效果反而消失（写入校验通过但界面不生效）。当前实现已移除重新锁定：`applyMode:`、`restoreLog:`、`disableLog:` 与 `inspectWithLog:` 都会解除旧版本遗留锁，写后保持三份文件可读写；启动时 `AppState.init` 无条件调用 `ZBXHSStore.unlockLegacyLocks`（仅用 `fastContainerForBundle` 快速通道，不触发 inode 扫描）自动解除旧锁。是否会被小红书写回仍需真机后续验证。
+- 机型识别与写入：`XHSDeviceIdentifier` 用 `sysctl hw.machine`（真机返回 `iPhone18,1`），不再用返回主板代号（`V53AP`）的 `hw.model`。profile 的 `deviceModelNames` 只用于本地自检、日志展示与关闭时移除命中项（`XHSMatchName`，如 `iPhone 17 Pro`）；真正写入 `ios_device_foldable_arr` 的始终是家族通用前缀（`XHSFamilyPrefix`：`iPhone` / `iPad` / `iPod`，兜底 `iPhone`），确保所有满足系统条件的同家族设备命中、不锁死具体机型。`XHSCommitConfig` 语义校验仍同时支持开启（期望生效）与关闭（期望不生效）。
+- 已知问题：profile/配置键仍按小红书 9.59.1 写死。
+
+### tiktok（`ZBTikTokStore.m`，485 行）
+- **当前只读占位**：`ISBBuiltinModules.m` 中 enable 直接拒绝并返回失败（不写任何文件）；详情页开关被禁用，模式选择器已移除，只保留“检查当前状态”与提示。
+- `inspectWithLog:` 只读扫描（`scanContainer:log:`）：在内存中解析 plist/JSON 并收集含 `liquid_glass` / `ttk_tabbar_` 的键，写入操作日志；**不写目标文件，不写 `Documents/TTProbe`，不复制样本/tree/report**（2.9 已删除探针、`applyMode:`、写入辅助与 `Resources/TikTokAB/*.bin`）。
+- `restoreLog:` 保留，用于清理/还原旧版本留下的 TikTok 原始备份（`Documents/Backups/TikTok`：AWEStorage 行、Libra chunk、manifest 文件）。不再提供开启写入。
+- 版本假设按 TikTok 48.2.0 准备，后续适配时再重新接入写入。
+
+---
+
+## 7. 数据、备份、日志与偏好键
+
+### 7.1 备份目录（均在本 App 容器 `Documents/Backups/` 下，大小写敏感！）
+
+| 路径 | 所属模块 | 备注 |
+| --- | --- | --- |
+| `Backups/QQ` | QQ | 按账号状态 |
+| `Backups/WeChat` | 微信 | 首次操作快照 |
+| `Backups/WeCom/state.plist` | 企业微信 | 单份基线，绑定容器；归档为 `state-stale-*.plist` |
+| `Backups/X` | X | 按账号 |
+| `Backups/JD/OriginalSettings-<md5>.plist` | 京东 | 恢复首次保存字段 |
+| `Backups/WBDuoGlass/<时间戳>` | 微博 | 上游命名，另有 UserDefaults 快照 |
+| `Backups/Taobao/manifest.plist` | 淘宝 | 完整备份 |
+| `Backups/DP/Halo_backup_original.bplist` + `backup_meta.plist` | 大众点评 | 目标文件路径元数据 |
+| `Backups/XHS/state.plist` | 小红书 | 绑定容器，归档 stale |
+| `Backups/TikTok` | TikTok | 仅旧版本遗留备份，可用于 restore 清理 |
+| 目标 App 内 `Library/Preferences/dd_core_data.glassbackup.plist` | B 站 | 存在目标 App 容器而非本 App |
+
+注意：`ISBContext.backupDir` 会生成小写 `Backups/<moduleID>`（如 `Backups/wecom`），与实际 `WeCom` 不一致；新增代码请继续使用各 store 现有的 `ZBBackupDir(@"…")` 常量，不要混用。
+
+### 7.1.1 备份持久化（`BackupStore.swift` / `BackupView.swift`）
+
+- 备份仍以本机 `Documents/Backups` 为唯一写入源（各 store 不变）；iOS 卸载/改 Bundle ID 会删除本机容器，因此新增补救：
+  1. **iCloud 云盘镜像（可选、默认关闭）**：用户开启 `ZBBackupMirrorEnabled` 后，`BackupStore` 用 `ZBCloudDriveGrant(cloudRoot)` 获取 iCloud 云盘访问，并精确镜像到 `iCloud 云盘/直板也要玻璃备份/Backups`（新增/变化文件复制，删除云端多余文件）。每次模块操作完成后 `AppState.run` 调 `BackupStore.syncAfterOperation()` 异步同步。首次连上云端时 `ZBBackupMirrorBootstrapped` 为假且本地无备份 → 自动从云端回填，然后写引导标记。
+  2. **导出/导入备份包（不依赖云盘/逃逸）**：备份根目录打包为二进制 plist `.zbbackup`，经分享面板导出；导入使用 `.fileImporter`，只补充本地缺失文件（不覆盖已有），校验相对路径防越界，导入后触发一次同步。
+- 镜像写入依赖 hotd0g 对 `com~apple~CloudDocs` 的写权限（`hd_grant` 书签路由优先，失败回退 `grantAccess`）；真机若不可写，页面会显示原因并提示使用导出/导入。默认关闭避免未经同意把目标应用配置上传到 iCloud（首页文案仍写“配置数据不会上传给开发者”）。
+- 页面入口：关于 → 备份 → 备份与恢复（`BackupView`），显示本机/云端文件数、最近同步、立即同步、从 iCloud 补充缺失备份、导出/导入。
+
+### 7.2 日志
+
+- `Documents/zb_debug.log`：`ZBDebugLog` 追加的后端/模块调试日志（当前无大小上限）。
+- `Documents/zb_failures.log`：失败操作历史（`DiagnosticsCenter.append`，超过 512 KB 裁掉前半）。
+- `Documents/zb_app.log`：App 生命周期事件（启动、确认提示等，用于排查闪退/白屏）。
+- `Documents/Logs/last_<moduleID>.log`：每个模块最近一次操作日志（成功与失败都覆盖写）。
+- 部分上游引擎会在目标 App 的 `Documents/Logs` 留日志（诊断报告会列出）。
+- 关于 → 诊断 → 导出报告包含 8 个章节：设备/系统/版本与签名、沙盒链路、本次各模块结果与日志、历史失败记录、各 App 最近日志、备份目录清单、App 生命周期记录、zb_debug.log 末尾。
+
+### 7.3 UserDefaults 键
+
+| 键 | 含义 |
+| --- | --- |
+| `ZBEnabled_<moduleID>` | UI 开关缓存（仅成功操作且返回 `info["enabled"]` 时更新） |
+| `ZBPreferWorseQuery` | YES 时跳过 hotd0g，仅走 worse_query；切换后调用 `resetGrantCache` |
+| `ZBBackupMirrorEnabled` | YES 时启用 iCloud 云盘备份镜像（默认关闭） |
+| `ZBBackupMirrorBootstrapped` | 首次成功连接云端并完成回填/检查后置 YES，避免重复回填已还原的旧备份 |
+| `ZBStartupNoticeAcknowledged` | 首次使用免责声明是否已确认 |
+
+### 7.4 诊断导出与页面入口
+
+- 首页右上角「关于」→ 常见问题与自查、兼容性、安装指南、利用链切换、沙盒 Token、沙盒设置、备份与恢复、导出日志、来源与致谢。
+- `ModuleDetailView`：进入页面即 inspect；模式切换会重新 inspect；运行中会禁用相关按钮/开关；日志默认显示末尾 1800 字，可展开全部。
+
+---
+
+## 8. 新增或修改模块的步骤清单
+
+1. **Swift 模型**（`Models.swift`）：在 `ModuleKind` 加 case；在 `AppModule.allModules` 加条目（id 必须与注册的 moduleID 一致；固定包名的填 `bundleID`；变体模块在 `ModuleDetailView` 加选择器；`batchOption` 如需非 0 默认值要加分支；更新 footer 文案/说明）。
+2. **图标**：放 `Resources/AppIcons/<id>.png`，构建时自动复制成 `ModuleIcon_<id>.png`。
+3. **ObjC store**：在 `Sources/ObjC` 新写 `ZB<Name>Store`，并在 `ZBStores.h` 声明；类方法统一接收 `NSMutableString *log` 并返回 `ZBResult`（`ZBRes(...)`），inspect/enable 成功时尽量在 `info` 提供 `@{@"enabled": @YES/@NO}`。
+4. **注册分发**：在 `ISBBuiltinModules.m` 的 `+load` 里用 `ISBModuleRegistry registerModuleID:bundleIDs:supportsDisable:handler:` 注册；标准四连可直接复用 `ISB_REGISTER_STD` 宏。特殊动作语义（如 disable 走 restore、变体）写 handler。
+5. **数据安全**：写入前先备份（`ZBBackupDir(@"Name")`，建议基线绑定容器）；写入后回读校验，失败回滚；目标 App 会写回的文件需冻结并在还原时解冻；保留现有日志/中文文案风格。
+6. **文案**：同步 `Models.swift` 的 `subtitle/detail/notes`、`ModuleDetailView` footer、`README.md` 功能表；如有 FAQ 相关描述一并更新。
+7. **版本**：改 `Resources/Info.plist` 的 `CFBundleShortVersionString` 与 `CFBundleVersion`。
+8. **验证**：`zsh scripts/build.sh` 通过；真机需 SideStore 重签安装验证（见第 10 节）。
+
+如果新增源文件目录，需同步改 `scripts/build.sh` 的 glob 与头文件搜索路径。
+
+---
+
+## 9. 已知技术债 / “屎山”清单（全量扫描结果）
+
+> 用户已确认当前功能“没问题”。以下条目用于后续接手时**知情避坑**，不要在没有验证的情况下批量重构。
+
+### 9.1 正确性 / 安全 / 并发（优先关注）
+
+1. **TikTok 只读占位（已清理探针/死代码）**
+   - 已删除 `probeWithContainer:…saveCopy:`、`Documents/TTProbe` 样本/tree/report 复制、`applyMode:` 及全部写入辅助与 `Resources/TikTokAB/*.bin`；`inspectWithLog:` 只在内存中扫描并写操作日志，不写任何文件。`AppState.init` 启动时会清理旧版本遗留的 `Documents/TTProbe` 目录。
+   - enable 仍被 `ISBBuiltinModules.m` 直接拒绝，`supportsDisable:NO`，只有 restore 可用；后续重新适配写入时需补齐 AB/Libra 写入与 UI 模式选择器。
+   - 备份持久化依赖 hotd0g 对 iCloud 云盘的写权限（`ZBCloudDriveGrant`），尚未真机实测；失败时页面会显示原因，导出/导入备份包不依赖该权限。
+2. **小红书防回写 / 机型识别（已修正，仍需真机长期验证）**
+   - 早期版本的锁定（`ZBSetFrozen`）会阻塞小红书以 `O_RDWR` 打开 MMKV，导致配置加载失败、开启后反而不生效；当前已改为写入后保持可读写，并在启动/检查/写入前解除旧版本锁定。
+   - 当前版本保留 `hw.machine` 机型识别（`iPhone18,1` → `iPhone 17 Pro`），但写入 `ios_device_foldable_arr` 统一使用家族通用前缀（`iPhone` / `iPad` / `iPod`），不写具体机型名、不锁死机型；`deviceModelNames` 仅用于本地语义校验、日志展示与关闭时移除命中项（`XHSMatchName`）。
+   - profile/兼容机型仍按 9.59.1 写死，App 升级后键位可能变化。
+   - 解锁后小红书联网同步是否会再次写回配置尚未实测；如复现，可加入“仅锁 JSON 不锁 MMKV”或延迟锁定等更细粒度方案再验证。
+3. **ZBBackend 并发与校验问题**
+   - `_containerCache` 读写无锁（约 `:89`、`:411-423`）；`directContainerForBundle` 的 `static BOOL containersTreeGranted`（约 `:356-364`）无锁。
+   - `container:belongsToBundle:` 在约 `:294` 无条件 `return YES;`，容器归属校验形同虚设，容器错配时可能写错目录。
+   - `releaseAccess:`（约 `:164`）为空实现，但 QQ / B站 / DP / WCSandbox / WBSandbox 仍在调用；“释放”语义实际不生效（授权句柄依赖进程生命周期）。
+   - `ZBDebugLog`（约 `:38-83`）每写一行都读改写整个 `zb_debug.log` 并持锁，且日志无上限；`ISBBridge.openPath:` 在 `@synchronized(_cacheToken)` 内调用 provider 和日志，高延迟下会阻塞并发访问。
+4. **签名 / Entitlements（已修复）**
+   - `Resources/ZhiBanGlass.entitlements` 已改为空 `<dict/>`，构建脚本默认不再向 IPA 注入 App Groups；这是免费重签后启动白屏/黑屏/闪退的主因修复。
+   - 需要 worse_query 的付费证书签名者可用 `ZB_ENTITLEMENTS=/path/to/plist` 提供自己的 App Group entitlements；默认安装只走 hotd0g。旧版 IPA 仍需重签时手动清空 App Groups（见 FAQ）。
+5. **App Groups / worse_query 平台前提**
+   - worse_query 仅在系统 ≤ iOS 27.3 beta 1 且签名含真实可用 App Group 时可用；iOS 27.3 beta2+ 已修补。多数用户应使用 hotd0g + iCloud 云盘 + VoiceShortcuts。
+6. **WeCom 路径大小写分裂隐患**
+   - 实际备份用 `ZBBackupDir(@"WeCom")` → `Backups/WeCom/state.plist`；`ISBContext.backupDir`（`ISBContext.m:32-34`）用 `_moduleID`（`wecom`）生成 `Backups/wecom`。两者不一致，未来若有人改用 `ctx.backupDir` 会导致找不到基线。
+7. **微博备份路径遗留**
+   - `WBABStore.m:649` 写死 `Documents/Backups/WBDuoGlass`，不属于统一的 `<moduleID>` 命名；保留是为了兼容旧备份，改动会破坏还原。
+
+### 9.2 重复实现 / 死 API / 冗余状态
+
+8. **进程检测四处重复**：`ZBWeComStore.m:50 WCHasProcess`、`WCSandbox.m:178 WCProcessIsRunning`、`WBSandbox.m:94 WBProcessIsRunning`（原飞书 `ZBFeishuStore` 已删除）。
+9. **varint / MMKV / protobuf 重复实现**：MMKV/varint 编码在 `ZBQQStore.m`（约 30-163）、`ZBXHSStore.m`（约 46-190）、`ZBWeComStore.m` 各一份；protobuf varint 在 `PBWire.m:206` 与 `WCLabExptEngine.m:35` 重复。
+10. **IoSBosed 中零调用的死/误导 API**（扫描仅发现声明与实现，无调用方）：
+    - `ISBContext.backupDir`、`ISBContext.containerPath`（各 store 仍自行定位容器与约定备份路径）；
+    - `ISBBridge.canAccessPath:`（`ISBBridge.h:38` / `.m:151`）；
+    - `ISBModuleRegistry.moduleIDForBundle:`、`registeredModuleIDs`；
+    - `ISBBridge.h:8-10` 仍是“从 ZBBackend 迁移中”的旧注释，和“已唯一归属”的实现不一致。
+11. **无使用全局/静态状态**：`ZBDPStore.m:33 static NSMutableString *ZBDPCurrentLog = nil;` 全文件仅此定义；`WBSandbox.m:12 static NSString *gWBGroupOverride = nil;` 无锁读写（`:19/22/25`）。
+
+### 9.3 文案 / 版本 / 调试残留
+
+12. **版本号和文案硬编码**
+    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1（build 20）。
+    - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.2.0、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
+13. **调试入口残留**：`AppState.init` 的 `-zb-selftest`、`-zb-off` 启动参数仍在正式构建中（`Models.swift:236-258`）。历史上还曾有 `ZB_WECOM_TEST`、`runCommand:`、`ZBFeishuStore`，已在 2.7 删除；扫描时 `build/obj` 里出现过陈旧 `ExptInsert.o`，现已在 `build.sh` 中通过 `rm -f "$BUILD"/obj/*.o` 修复（当前 build/obj 仅剩 25 个正常 .o）。
+14. **构建脚本抑制警告**：`scripts/build.sh:26` 使用 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`，会掩盖格式串/ARC/废弃 API 问题；`Hotd0gShim.m` 大量使用 KVC（`valueForKey:@"scope"` 等）与 `performSelector:`，属于私有/脆弱用法，系统更新可能失效。
+15. **大文件与硬编码**：`Hotd0gShim.m`（1349 行）、`WCLabExptEngine.m`（1142 行）、`ZBXHSStore.m`（796 行）、`WBABStore.m`（737 行）、`ZBJDStore.m`（608 行）、`FAQView.swift`（555 行）、`ZBTikTokStore.m`（485 行）、`BackupStore.swift`（366 行）是主要复杂度集中区；`ZBStores.h` 里还有“拼多多/美团不纳入”的注释约束。
+16. **TikTok UI 已同步**：详情页已移除“全开/仅底栏”选择器，提示改为只读检查；后续重新启用写入时需同步恢复模式选择器与文案。
+
+### 9.4 工程 / 交付状态
+
+17. **没有自动化测试**：只有 CI 头文件语法检查 + 构建；验证依赖真机手工操作。改 store 写入逻辑时务必保留“备份 + 回读校验 + 失败回滚”模式。
+18. **构建脚本特性**：输出到仓库上一级目录；`actool` 依赖 `Resources/AppIcon.icon` 且断言 `Assets.car` 非空；`Resources/AppIcons/*.png` 缺失时图标回退 SF Symbol。
+19. **当前工作区有未提交/未跟踪改动**（截至 v2.1）：
+    - 已修改：`README.md`、`Resources/Info.plist`、`Resources/OpenSourceNotice.txt`、`Resources/ZhiBanGlass.entitlements`、`Sources/ObjC/IoSBosed/ISBBuiltinModules.m`、`Sources/ObjC/ZBStores.h`、`Sources/ObjC/ZBStoreCommon.m`、`Sources/ObjC/ZBTikTokStore.m`、`Sources/ObjC/ZBXHSStore.m`、`Sources/Swift/Models.swift`、`Sources/Swift/ModuleDetailView.swift`、`Sources/Swift/FAQView.swift`、`Sources/Swift/AboutView.swift`、`Sources/Swift/RootView.swift`、`scripts/build.sh`；已删除 `Resources/TikTokAB/*.bin`
+    - 未跟踪：`AGENTS.md`、`Resources/AppIcons/wecom.png`、`Sources/ObjC/ZBWeComStore.m`、`Sources/Swift/BackupStore.swift`、`Sources/Swift/BackupView.swift`
+    - 接手时先 `git status`，不要丢弃这些改动；除非用户要求，不要擅自 commit/push。
+
+---
+
+## 10. 部署与真机注意事项
+
+- **ad-hoc 包不能直接装真机**：`xcrun devicectl device install app` 会报 `invalid signature`（错误 3002），本机开发者证书也可能失效/撤销；不要在这上面反复尝试。
+- **实际安装路径**：用 SideStore（或 LiveContainer/证书工具）重签安装。用户本机使用 SideStore；重签时：
+  - 保持 Bundle ID `com.vct.glassforslabs` 不变；
+  - 不要注入插件；
+  - 当前版本 IPA 默认不含任何 entitlements；重签时保持 Entitlements 留空即可，不要额外添加 App Groups（旧版 IPA 需手动清空），否则易白屏/黑屏/闪退；
+  - 保留当前 App 容器中的 `Documents/Backups` 才能还原；卸载或换签名前先还原，或到「关于 → 备份与恢复」开启 iCloud 云盘镜像 / 导出 .zbbackup 备份包。
+- **向真机传 IPA（devicectl copy）的坑**：
+  - 单文件必须写完整目标路径，如 `--destination 'Documents/直板也要玻璃_2.1.ipa'`；
+  - **绝不能写 `--destination 'Documents/'`**：会覆盖目标 App 的 Documents 目录为文件（历史上发生过，导致原容器日志和微信备份丢失）；
+  - 目录投送需要本地非空目录，destination 用 `Documents`（空目录投送会报 error 7000）。
+- 真机测试前重启目标 App 并完全退出；按模块提供的自查步骤（iCloud 云盘、VoiceShortcuts、文件 App 本地存储）检查 `关于` 页状态。
+- 真机排障可让用户「关于 → 诊断 → 导出日志」，或通过启动参数 `-zb-selftest N` / `-zb-off N`（注意是调试入口）。
+
+---
+
+## 11. 常见问题排查速查
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 启动白屏 / 黑屏 / 立刻退出 | 使用 v2.1 默认无 App Groups 的 IPA；旧版重签是否清空 App Groups Entitlements；是否保持原 Bundle ID；系统是否 iOS 26+ |
+| 状态未连接；日志 `no carrier` / `no carrier bookmark` | iCloud 云盘是否开启、文件 App 是否能看到 iCloud 云盘；两条 hotd0g 路由依赖它 |
+| 日志 VoiceShortcuts 超时（8 秒） | `getVoiceShortcuts` / `resolveBookmarkData`；稍后重试或重启；检查 VoiceShortcuts 服务 |
+| `fid` 路由失败 | 「文件」App 的“我的 iPhone”本地存储是否可用（只影响 Containers 之外路径，多数模块不受影响） |
+| 提示未找到数据目录 / 配置 | 目标 App 是否安装并至少启动登录过一次；版本是否变化；先完全退出目标 App 再检查 |
+| 开关显示已开启但界面没变 | 是否对应账号/页面/版本；小红书是否被写回；京东需版本号可读；X/微博按账号；XX 模块实际变化范围有限 |
+| 修改后过段时间恢复原样 | 目标 App 写回（XHS 未冻结是已知问题）；操作前未完全退出；文件冻结是否被目标 App 更新覆盖 |
+| `grant failed` / 当前签名不含 App Group | hotd0g 前置条件不满足；worse_query 需要 App Group 且系统 ≤ 27.3 beta1 |
+| 还原失败 / 找不到备份 | 是否卸载过本工具或更换过 Bundle ID/容器；启动时 `ZBMigrateLegacyBackups` 只在旧容器仍存在时补缺迁移；可到 关于 → 备份与恢复 从 iCloud 补充或导入 .zbbackup |
+| 备份镜像显示不可用 / 写入失败 | 是否开启 iCloud 云盘并登录 Apple ID；利用链是否为 hotd0g（worse_query-only 不会试书签路由）；查看 `zb_debug.log` 的 cloud grant 行；必要时用导出/导入备份包 |
+| 导出诊断 | 关于 → 导出日志，包含设备/系统、沙盒链路、模块结果、失败记录、备份清单、生命周期与调试日志 |
+
+---
+
+## 12. 代码约定（修改时遵守）
+
+- 保持中文用户可见文案与 `ZBResult.message/log` 中文风格；日志尽量保留诊断价值（容器、路径、长度、校验结果），但不要写入密钥/凭据。
+- 所有写操作前先备份并绑定容器；写入后回读校验，失败回滚；涉及目标 App 回写的文件要冻结/解冻。
+- 优先使用现有 `ZBResult` / `ISBRes` 与 `ISBModuleRegistry` 分发，不要把模块逻辑再写回 Swift 大 switch。
+- 新增/修改备份路径时注意大小写与遗留路径（`WeCom`、`WBDuoGlass`、`XHS`），不要随意改名。
+- 不要改 `CFBundleIdentifier`、不要删除 `Documents/Backups` 约定、不要改变 `ZBEnabled_<id>` / `ZBPreferWorseQuery` 键名（用户升级后依赖它们）。
+- 已清理 TikTok 探针与 `TTProbe` 落盘；新增落盘（尤其备份）仍应通过 `ZBBackupDir`，以便 `BackupStore` 的 iCloud 镜像与导出导入自动覆盖。
+- 修改 Objective-C 代码后至少跑 `zsh scripts/build.sh`；涉及 IoSBosed 头文件变动时也要保证 CI 的头文件语法检查通过。
+- 不要擅自提交 git；用户要求提交时再 commit/push。
+
+---
+
+## 13. 许可与上游致谢
+
+- 本项目整体按 GNU GPL v3 或更高版本发布（见 `LICENSE`）。
+- 上游/参考实现：WCLab（微信实验缓存）、WCDuoGlass、WBDuoGlass（微博 WBAB2）、RedGlassSwitch、Bilibili-GlassHelper、DP-GlassHelper、hotd0g（Simon Münch，GPL-3.0-or-later）、worse_query（Taj C，GPL-3.0-or-later）。
+- 各上游组件保留原有许可声明；应用名、图标、动画资源归各自权利人所有，详见 `Resources/OpenSourceNotice.txt` 与 `SourcesView.swift`。

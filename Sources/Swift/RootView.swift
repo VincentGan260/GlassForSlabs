@@ -180,7 +180,7 @@ struct StartupNoticeView: View {
                 .multilineTextAlignment(.center)
                 VStack(alignment: .leading, spacing: 24) {
                     notice("exclamationmark.triangle.fill", "先退出目标应用", "在多任务界面上滑关闭目标应用，设置完成后再打开，以免旧配置被写回。", tint: .orange)
-                    notice("lock.shield.fill", "本机备份与恢复", "首次修改前会备份原始设置。关闭开关可尝试恢复，配置数据不会上传。")
+                    notice("lock.shield.fill", "本机备份与恢复", "首次修改前会备份原始设置，关闭开关可尝试恢复。可在 关于 → 备份与恢复 中开启 iCloud 云盘镜像或导出备份包；配置数据不会上传给开发者。")
                     notice("doc.text.fill", "开源许可", "本工具以 GPL-3.0-or-later 发布，仅供个人学习研究，请勿倒卖。")
                 }
             }

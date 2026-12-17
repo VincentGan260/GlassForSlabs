@@ -38,6 +38,11 @@ BOOL ZBWritePreserve(NSString *path, NSData *data, NSError *_Nullable *_Nullable
 /// 更换 Bundle ID 后，把旧 App 容器里的 Documents/Backups 迁到新容器（只补缺，不覆盖）。
 void ZBMigrateLegacyBackups(void);
 
+/// 申请访问 iCloud 云盘目录（/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs）的沙盒句柄。
+/// 优先 hotd0g 书签路由 hd_grant，失败后回退通用 grantAccess；成功返回 >=0 的句柄，失败返回 -1。
+/// 可能阻塞数秒，请在后台线程调用；句柄在进程生命期内保持有效。
+int64_t ZBCloudDriveGrant(NSString *path);
+
 #pragma mark - Mall / 美团 / 拼多多 不纳入
 // 按用户要求：拼多多、美团无法使用，未纳入本工具。
 
@@ -116,15 +121,27 @@ void ZBMigrateLegacyBackups(void);
 + (ZBResult *)disableLog:(NSMutableString *)log;
 /// 只读检查当前配置状态（不写文件）；info[@"enabled"] 表示实际是否已开启。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// 解除旧版本遗留的配置锁定（只读权限/UF_IMMUTABLE），避免小红书无法加载 MMKV。
++ (void)unlockLegacyLocks;
 @end
 
 #pragma mark - TikTok（com.zhiliaoapp.musically，48.2.0）
 
 @interface ZBTikTokStore : NSObject
-/// 只读探测 TikTok 容器中的液态玻璃配置位置（并复制命中样本到 Documents/TTProbe）。
+/// 只读检查 TikTok 容器中的液态玻璃配置（不写目标文件、不复制样本/报告）。
 + (ZBResult *)inspectWithLog:(NSMutableString *)log;
-/// mode: 0 = 全开（底栏 + 其他界面开关），1 = 仅底栏
-+ (ZBResult *)applyMode:(NSInteger)mode log:(NSMutableString *)log;
+/// 还原旧版本留下的 TikTok 原始配置备份。
++ (ZBResult *)restoreLog:(NSMutableString *)log;
+@end
+
+#pragma mark - 企业微信（com.tencent.ww，5.0.16 Solarium 开关）
+
+@interface ZBWeComStore : NSObject
+/// 只读检查当前状态（不写文件）；info[@"enabled"] 表示 ForceEnabled 是否为 -1（已开启液态玻璃）。
++ (ZBResult *)inspectWithLog:(NSMutableString *)log;
+/// enabled=YES 追加 WWKLegacyUIKitAppearanceForceEnabled=-1；NO 追加 1（强制回退旧外观）。
++ (ZBResult *)setEnabled:(BOOL)enabled log:(NSMutableString *)log;
+/// 还原企业微信外观为关闭状态（追加 ForceEnabled=1，保留后来追加的其他配置条目）。
 + (ZBResult *)restoreLog:(NSMutableString *)log;
 @end
 

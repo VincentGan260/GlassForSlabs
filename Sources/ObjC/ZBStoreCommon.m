@@ -5,6 +5,7 @@
 
 #import "ZBStores.h"
 #import "ZBBackend.h"
+#import "Hotd0gShim.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <sys/stat.h>
 #import <copyfile.h>
@@ -179,4 +180,24 @@ BOOL ZBWritePreserve(NSString *path, NSData *data, NSError **err) {
         unlink(tmp.fileSystemRepresentation);
     }
     return ZBWriteData(p, data, err);
+}
+
+int64_t ZBCloudDriveGrant(NSString *path) {
+    if (!path.length) return -1;
+    ZBBackend *be = ZBBackend.shared;
+    if (![be isWorseQueryOnly]) {
+        NSDictionary *r = hd_grant(path);
+        int64_t h = [r[@"handle"] longLongValue];
+        if ([r[@"ok"] boolValue]) {
+            // 已可访问时 hd_grant 可能返回 ok=YES 但 handle<0；这里用 0 作为成功哨兵，调用方只判断 <0。
+            int64_t ret = h >= 0 ? h : 0;
+            ZBDebugLog(@"cloud grant bookmark ok path=%@ handle=%lld", path, (long long)h);
+            return ret;
+        }
+        ZBDebugLog(@"cloud grant bookmark failed path=%@ stage=%@ err=%@",
+                   path, r[@"stage"] ?: @"?", r[@"error"] ?: @"?");
+    }
+    int64_t h = [be grantAccess:path];
+    ZBDebugLog(@"cloud grant fallback path=%@ handle=%lld", path, (long long)h);
+    return h;
 }

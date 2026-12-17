@@ -45,7 +45,7 @@ struct AboutView: View {
                     Label("安装指南", systemImage: "questionmark.circle")
                 }
             } footer: {
-                Text("直板也要玻璃 2.0 · 侧载安装 .ipa：默认 hotd0g，不需要 App Group；hotd0g 不可用时回退 worse_query（需要真实 App Group，且系统不高于 iOS 27.3 beta 1）。")
+                Text("直板也要玻璃 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") · 侧载安装 .ipa：默认 hotd0g，不需要 App Group；hotd0g 不可用时回退 worse_query（需要真实 App Group，且系统不高于 iOS 27.3 beta 1）。")
             }
 
             Section {
@@ -84,6 +84,18 @@ struct AboutView: View {
                 if !statusDetail.isEmpty {
                     Text(statusDetail)
                 }
+            }
+
+            Section {
+                NavigationLink {
+                    BackupView()
+                } label: {
+                    Label("备份与恢复", systemImage: "externaldrive.badge.icloud")
+                }
+            } header: {
+                Text("备份")
+            } footer: {
+                Text("备份默认保存在本机 Documents/Backups；可开启 iCloud 云盘镜像或导出备份包，避免卸载工具或更换签名后丢失。")
             }
 
             Section {
@@ -324,7 +336,7 @@ struct InstallGuideView: View {
         List {
             Section("侧载安装（免费签名 / SideStore / LiveContainer）") {
                 guideRow("1", "用 SideStore、LiveContainer 或证书工具对 IPA 重新签名后安装。")
-                guideRow("2", "签名前清空 App Groups 权限（字典型 entitlements 留空），否则可能出现启动即白屏/黑屏退出。")
+                guideRow("2", "本工具 v2.1 默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
                 guideRow("3", "此方式只走 hotd0g 主力通道，worse_query 不可用。")
             }
             Section("带 App Group 的签名（付费开发者证书）") {

@@ -52,8 +52,8 @@ private enum FAQContent {
                 failure: "安装失败，或安装后启动即退出。"
             ),
             ChecklistItem(
-                id: "c3", index: "3", title: "免费签名时清空 App Groups 权限",
-                how: "重签时把 Entitlements 中的 App Groups 留空。付费证书仅在需要 worse_query 时才配置真实可用的 App Group。",
+                id: "c3", index: "3", title: "不要额外注入 App Groups 权限",
+                how: "本工具默认构建已移除 App Groups（Entitlements 为空），重签时保持留空即可。付费证书仅在需要 worse_query 时才自行配置真实可用的 App Group。",
                 failure: "启动白屏、黑屏或立刻被杀。hotd0g 不需要 App Group。"
             ),
             ChecklistItem(
@@ -92,7 +92,7 @@ private enum FAQContent {
             ),
             ChecklistItem(
                 id: "c10", index: "10", title: "目标应用版本与账号符合模块说明",
-                how: "对照模块详情：哔哩哔哩区分国内版 / 国际版；X、微博、QQ 按账号判断；QQ 9.3.95 需 iOS 27+ 且不支持 SE；小红书先选直板优化版；TikTok 当前暂不生效。",
+                how: "对照模块详情：哔哩哔哩区分国内版 / 国际版；X、微博、QQ 按账号判断；QQ 9.3.95 需 iOS 27+ 且不支持 SE；小红书先选直板优化版；TikTok 当前仅只读检查，暂不写入。",
                 failure: "写入成功但界面无变化，或状态检查显示未开启。"
             ),
             ChecklistItem(
@@ -111,7 +111,7 @@ private enum FAQContent {
         ChecklistGroup(id: "backup", title: "自查表 5 · 备份与日志", items: [
             ChecklistItem(
                 id: "c13", index: "13", title: "还原前不要卸载或更换本工具签名",
-                how: "备份保存在本工具的 Documents/Backups，还原前保持本工具与备份容器不变。",
+                how: "备份默认保存在本工具的 Documents/Backups，还原前保持本工具与备份容器不变；如需卸载或换签名，先在 关于 → 备份与恢复 开启 iCloud 云盘镜像，或导出备份包到「文件」。",
                 failure: "找不到原始备份，关闭开关时只能尝试写入关闭值，不保证与修改前完全一致。"
             ),
             ChecklistItem(
@@ -168,8 +168,8 @@ private enum FAQContent {
         FAQEntry(
             id: "e8",
             symptom: "安装后打开白屏 / 黑屏 / 立刻退出",
-            cause: "免费签名或证书工具保留了 App Groups entitlement，与描述文件冲突；或系统低于 iOS 26.0、改了 Bundle ID、注入了插件。",
-            fix: "重签时清空 Entitlements 中的 App Groups（留空字典），使用原始 Bundle ID 与官方 IPA，不注入插件，系统保持 26.0 以上，然后重新安装。"
+            cause: "旧版 IPA 或某些证书工具保留了 App Groups entitlement，与描述文件冲突；或系统低于 iOS 26.0、改了 Bundle ID、注入了插件。",
+            fix: "使用 v2.1 及之后默认不含 App Groups 的 IPA；自行重签时清空 Entitlements（留空字典），使用原始 Bundle ID 与官方 IPA，不注入插件，系统保持 26.0 以上，然后重新安装。"
         ),
         FAQEntry(
             id: "e9",
@@ -198,14 +198,14 @@ private enum FAQContent {
         FAQEntry(
             id: "e13",
             symptom: "还原失败 / 找不到备份",
-            cause: "备份保存在本工具的 Documents/Backups；卸载本工具、换签名导致容器变化，或首次修改未成功时会没有可用备份。",
-            fix: "还原前不要卸载本工具；保持目标应用已安装并完全退出后再关闭开关。没有备份时工具会尝试写入关闭值，但不保证与最初完全一致。"
+            cause: "备份默认保存在本工具的 Documents/Backups；卸载本工具、换签名导致容器变化，或首次修改未成功时会没有可用备份。",
+            fix: "还原前不要卸载本工具；如需卸载或换签名，先在 关于 → 备份与恢复 开启「自动镜像到 iCloud 云盘」或导出 .zbbackup 备份包；重装后再从 iCloud 补充或导入备份包即可。保持目标应用已安装并完全退出后再关闭开关；没有备份时工具会尝试写入关闭值，但不保证与最初完全一致。"
         ),
         FAQEntry(
             id: "e14",
             symptom: "TikTok 开关没有效果",
-            cause: "TikTok 模块当前版本暂不生效，已禁用写入，避免无意义地改动数据。",
-            fix: "这是预期行为，等待后续适配；其他应用不受影响。"
+            cause: "TikTok 模块当前版本仅提供只读检查，写入功能暂未启用，不会改动或复制任何数据。",
+            fix: "这是预期行为，等待后续适配；旧版本留下的备份可通过还原清理，其他应用不受影响。"
         )
     ]
 }

@@ -39,6 +39,9 @@
         ISB_REGISTER_STD(@"weibo",  @"com.sina.weibo",           ZBWeiboStore);
         ISB_REGISTER_STD(@"taobao", @"com.taobao.taobao4iphone", ZBTaobaoStore);
 
+        // 企业微信：标准四连；关闭时优先还原原始备份（setToggle 先走 restore），无备份时 disable 追加强制回退值 1。
+        ISB_REGISTER_STD(@"wecom",  @"com.tencent.ww",           ZBWeComStore);
+
         // 哔哩哔哩：国内 / 国际版同逻辑、不同包名；disable 与 restore 都走 restore:YES（与原 switch 一致）。
         // 目标包名必须由模块配置显式给出（module.bundleID），缺配置时直接报错，不再按 variant 猜测。
         ISBModuleHandler biliHandler = ^ISBResult *(ISBAction action, ISBContext *ctx) {

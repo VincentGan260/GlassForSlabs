@@ -23,7 +23,7 @@ struct ModuleDetailView: View {
                             .font(.subheadline.bold())
                             .foregroundStyle(.orange)
                             .accessibilityLabel("提示：TikTok 液态玻璃暂时不生效")
-                        Text("TikTok 的液态玻璃暂时无法生效，入口保留，等待修复。")
+                        Text("TikTok 的液态玻璃写入暂未启用；当前仅保留只读检查入口，不会写入或复制任何文件。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -57,12 +57,14 @@ struct ModuleDetailView: View {
                             ? "直板优化版保留首页、底栏、消息、我的和直播的玻璃效果，笔记、搜索和视频使用直板布局。"
                             : "全局版开启所有已识别的玻璃效果。")
                         if isOn { Text("更改模式后，关闭再开启才会生效。") }
+                        Text("不锁定配置文件以确保小红书能正常加载 MMKV；若后续被写回，重新开启一次即可。")
                     case .qq: Text("QQ 9.3.95 需要 iOS 27 或更高版本，不支持 SE 机型。")
                     case .dp: Text("开启后会锁定配置文件，还原时解锁。")
                     case .wechat: Text("开启后会锁定当前账号的缓存，还原时解锁。")
+                    case .wecom: Text("关闭时追加关闭值，保留企业微信后来追加的配置条目；原始备份保存在本 App 内。")
                     case .jd: Text("开启后会锁定灰度配置文件。")
                     case .x: Text("各账号单独设置，切换账号后请重新检查。")
-                    case .tiktok: Text("如未找到配置，请先启动 TikTok，再退出并检查当前状态。")
+                    case .tiktok: Text("当前版本只读检查，不会修改 TikTok 配置；如未找到配置，请先启动 TikTok，再退出并点“检查当前状态”。")
                     default: EmptyView()
                     }
                 }
@@ -137,19 +139,7 @@ struct ModuleDetailView: View {
             }
             .pickerStyle(.menu)
             .disabled(running)
-        } else if module.kind == .tiktok {
-            optionPicker(title: "开启模式", options: ["全开", "仅底栏"])
         }
-    }
-
-    private func optionPicker(title: String, options: [String]) -> some View {
-        Picker(title, selection: $option) {
-            ForEach(Array(options.enumerated()), id: \.offset) { idx, text in
-                Text(text).tag(idx)
-            }
-        }
-        .pickerStyle(.menu)
-        .disabled(running)
     }
 
     private func setSwitch(_ on: Bool) {

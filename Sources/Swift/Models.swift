@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 模块定义
 
 enum ModuleKind: String, Hashable {
-    case qq, wechat, x, jd, weibo, taobao, bili, dp, xhs, tiktok
+    case qq, wechat, wecom, x, jd, weibo, taobao, bili, dp, xhs, tiktok
 }
 
 enum ModuleAction {
@@ -71,6 +71,19 @@ struct AppModule: Identifiable, Hashable {
                     "实验键：clicfg_ios26_redesign_enabled（液态玻璃界面）",
                     "写入后锁定缓存防微信回写；关闭时解锁并还原原始值",
                     "请先完全退出微信（上滑结束进程）后再操作。"]
+        ),
+        AppModule(
+            id: "wecom", kind: .wecom, title: "企业微信",
+            subtitle: "关闭旧外观回退 · 原生 Solarium 玻璃",
+            tag: "让工作沟通也通透起来",
+            detail: "企业微信 5.0.16 以 SDK 27 编译，系统默认渲染 Liquid Glass，但内置的 WWKSolariumCompatibility 会在非折叠屏启动时把 UIKit 的 Solarium 标志改回 0、强制回退旧外观。本模块在 WeAppCoreSDK 的 MemoryMappedKV（Documents/MMappedKV/mmkv.default）末尾追加 WWKLegacyUIKitAppearanceForceEnabled = -1（关闭旧外观回退），并同步重算 .crc 的 CRC 与 actualSize；文件为 mmap 映射，写入不改变大小。首次写入前自动备份原始配置（state.plist，绑定当前容器）；关闭/还原时只在日志末尾追加关闭值，保留企业微信后来追加的其他条目。",
+            symbol: "briefcase.fill",
+            colors: [Color(red: 0.16, green: 0.50, blue: 0.96), Color(red: 0.06, green: 0.32, blue: 0.82)],
+            notes: ["目标文件：Documents/MMappedKV/mmkv.default 与 mmkv.default.crc（各 16384 B）",
+                    "开关键：WWKLegacyUIKitAppearanceForceEnabled（int32 varint：-1 开启 / 1 强制回退 / 缺失跟随设备）",
+                    "原理：企业微信在非折叠屏启动时会把 UIKit 的 Solarium 标志改回 0；写入 -1 后跳过该回退，保留系统液态玻璃底栏",
+                    "企业微信每次启动会继续向文件末尾追加自己的条目，属正常现象",
+                    "备份位置：本 App Documents/Backups/WeCom/state.plist（单份基线，绑定当前容器）；请先完全退出企业微信再操作。"]
         ),
         AppModule(
             id: "x", kind: .x, title: "X",
@@ -168,32 +181,33 @@ struct AppModule: Identifiable, Hashable {
             id: "xhs", kind: .xhs, title: "小红书",
             subtitle: "全局版 / 直板优化版",
             tag: "让浏览多一点轻盈",
-            detail: "同时写入 representation JSON 与 MMKV v3：打开已识别的玻璃开关，并把当前直板机型（如 iPhone 17 Pro）写入折叠机型数组 ios_device_foldable_arr——9.59.1 里全局玻璃与原生底栏玻璃都要求 XYDevice.isFoldable 为真。全局版打开全部开关，直板优化版关闭笔记 / 搜索 / 视频等 Duo 布局开关。",
+            detail: "同时写入 representation JSON 与 MMKV v3：打开已识别的玻璃开关，并把家族通用前缀（iPhone / iPad / iPod）写入折叠机型数组 ios_device_foldable_arr，让所有满足系统条件的同家族设备都能命中、不锁死具体机型——9.59.1 里全局玻璃与原生底栏玻璃都要求 XYDevice.isFoldable 为真。全局版打开全部开关，直板优化版关闭笔记 / 搜索 / 视频等 Duo 布局开关。写入后保持配置文件可读写，确保小红书能正常加载 MMKV；若后续被小红书写回，重新开启一次即可。",
             symbol: "book.fill",
             colors: [Color(red: 1.00, green: 0.24, blue: 0.32), Color(red: 0.85, green: 0.08, blue: 0.20)],
             notes: ["配置 JSON：Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation",
                     "MMKV：.../KVPairs/specialCharacter/c79ecfc23ec6bfdefa17a0faa8d3e7aa（及 .crc）",
-                    "折叠判定键：ios_device_foldable_arr（representation JSON 写原生字符串数组，MMKV 写 NSKeyedArchiver 归档）+ ios_device_foldable_use_once = true（默认 true，进程内只算一次）",
+                    "折叠判定键：ios_device_foldable_arr（写入家族通用前缀如 iPhone，不写具体机型名、不锁死机型；representation JSON 写原生字符串数组，MMKV 写 NSKeyedArchiver 归档）+ ios_device_foldable_use_once = true（默认 true，进程内只算一次）",
                     "写入前校验 JSON 与 MMKV 一致性、CRC 与序列号；失败自动回滚。",
+                    "不锁定配置文件（锁定会导致小红书无法读写 MMKV、玻璃失效）；若后续被写回，重新开启一次即可。",
                     "配置键与机型映射已按 9.59.1 / 9591806 二进制复核（88 项 identifierTransform）；请先完全退出小红书再写入，再重新打开。"]
         ),
         AppModule(
             id: "tiktok", kind: .tiktok, title: "TikTok",
-            subtitle: "全开 / 仅底栏 · 48.2.0 配置键",
-            tag: "让国际版底栏也悬浮通透",
-            detail: "按 TikTok 48.2.0（com.zhiliaoapp.musically）MusicallyCore 二进制中 TTKTabBarLiquidGlassConfig / TUXLiquidGlass 读取的设置键写入液态玻璃配置：优先底栏主开关 ttk_tabbar_liquid_glass_enabled，全开模式再尝试 tux_liquid_glass_enabled 及其他界面玻璃开关。首次操作自动备份命中文件，可随时还原。",
+            subtitle: "仅只读检查 · 当前不写入",
+            tag: "等待下一次适配",
+            detail: "按 TikTok 48.2.0（com.zhiliaoapp.musically）MusicallyCore 二进制中 TTKTabBarLiquidGlassConfig / TUXLiquidGlass 读取的设置键进行只读检查。当前版本暂不写入 TikTok 配置、不复制样本，也不会改动任何目标文件；如需清理旧版本留下的备份，可执行还原。",
             symbol: "music.note",
             colors: [Color(red: 0.16, green: 0.94, blue: 0.88), Color(red: 0.98, green: 0.15, blue: 0.32)],
             notes: ["包名：com.zhiliaoapp.musically（TikTok 国际版 48.2.0）",
                     "底栏主开关：ttk_tabbar_liquid_glass_enabled（TTKTabBarLiquidGlassConfig.liquidGlassABEnabled）",
                     "配套底栏键：ttk_tabbar_non_fullscreen_liquid_glass_enabled、ttk_tabbar_fold_screen_liquid_glass_enabled",
-                    "全开追加：tux_liquid_glass_enabled 及 feed / inbox / story / studio 等界面玻璃键",
-                    "启动 TikTok 后回到本页点“检查当前状态”，会扫描并定位真实配置存储位置。",
-                    "请先完全退出 TikTok 再操作，写入后重新打开生效。"]
+                    "全开相关键：tux_liquid_glass_enabled 及 feed / inbox / story / studio 等界面玻璃键",
+                    "启动 TikTok 后回到本页点“检查当前状态”，会在内存中扫描并定位配置位置，不生成样本文件。",
+                    "当前版本仅只读检查，不写入任何文件。"]
         ),
     ]
 
-    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、QQ、小红书、淘宝、TikTok、微博、京东，以及按 X 12.52 反汇编结果适配的 X。
+    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、企业微信、QQ、小红书、淘宝、TikTok、微博、京东，以及按 X 12.52 反汇编结果适配的 X。
     static let all: [AppModule] = allModules
 }
 
@@ -218,7 +232,16 @@ final class AppState: ObservableObject {
         DiagnosticsCenter.recordLifecycle("App 启动")
         // 旧备份迁移会触发容器发现（含 XPC 同步等待），放到后台执行，不阻塞首帧。
         DispatchQueue.global(qos: .utility).async {
+            // 清理旧版本 TikTok 探针遗留的样本目录（不再生成，仅清理旧残留）。
+            let legacyTTProbe = (NSHomeDirectory() as NSString).appendingPathComponent("Documents/TTProbe")
+            if FileManager.default.fileExists(atPath: legacyTTProbe) {
+                try? FileManager.default.removeItem(atPath: legacyTTProbe)
+            }
             ZBMigrateLegacyBackups()
+            // 旧版本曾锁定小红书配置，需解除旧锁定，否则小红书无法读写 MMKV、玻璃不生效。
+            // 只用快速容器通道，未安装小红书时不会触发 inode 扫描。
+            ZBXHSStore.unlockLegacyLocks()
+            BackupStore.startupIfEnabled()
         }
         // 调试自检：`-zb-selftest <模块序号>` 启动后自动检查该模块（仅用于排障）。
         let args = ProcessInfo.processInfo.arguments
@@ -267,6 +290,8 @@ final class AppState: ObservableObject {
             DiagnosticsCenter.record(moduleID: module.id, title: module.title,
                                      action: action.title, ok: result.ok,
                                      message: result.message, log: logText)
+            // 操作可能新增/删除备份文件；开启了 iCloud 云盘镜像时异步同步一次。
+            BackupStore.syncAfterOperation()
             DispatchQueue.main.async {
                 self.outcomes[module.id] = outcome
                 self.logs[module.id] = logText
