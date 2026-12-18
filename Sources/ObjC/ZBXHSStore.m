@@ -677,7 +677,13 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
     }
     NSString *message;
     if (!rep || !decoded) {
-        message = @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试";
+        if (!decoded && err.length) {
+            message = [NSString stringWithFormat:@"小红书配置无法读取：%@", err];
+        } else if (!rep) {
+            message = @"小红书配置无法读取：JSON 解析失败";
+        } else {
+            message = @"小红书配置无法读取，请先打开小红书一次，再完全退出后重试";
+        }
     } else if (on) {
         message = @"小红书液态玻璃已开启";
     } else {
