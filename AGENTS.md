@@ -84,6 +84,13 @@ zsh scripts/build.sh
 
 升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
 
+### 更新日志（GitHub Release）写作规范
+
+- **面向普通用户**：简短、直接说明变化和好处，不写内部实现、配置键名、类名、接口名或技术流程（如 VoiceShortcuts、inode、MMKV、Entitlements、Bundle ID、App Groups、键名等）；必须提到的概念用日常说法带过。
+- **不使用 Markdown**：App 内 `UpdateSheet` 用 `Text(release.notes)` 原样展示 Release body，不解析 Markdown。禁止 `#` 标题、`**` 加粗、反引号、`>` 引用、Markdown 链接与 `-` 列表等语法；用普通短句和 `·` 开头的列表，段间空行分隔。
+- **长度与结构**：首行 `vX.Y.Z 更新日志`，按模块名 / 问题修复 / 温馨提示分组，总共 6–8 条短句以内，结尾附一句安装与严禁倒卖提示。参考 v2.1.1 的发布说明（v2.1 正文曾使用 Markdown，仅参考分组与长度，不要沿用语法）。
+- 修改已发布说明时用 GitHub API PATCH 对应 Release 的 `body`，不要改动 tag 与已上传资产。
+
 ### CI（.github/workflows/ci.yml）
 
 macOS runner，选择 latest-stable Xcode；先做 IoSBosed 头文件语法门禁（单独编译 `#import "IoSBosed.h"`），再跑 `./scripts/build.sh` 并上传 IPA artifact。没有单元测试。
