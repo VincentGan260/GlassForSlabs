@@ -7,6 +7,7 @@ struct ModuleDetailView: View {
     @State private var showFullLog = false
     @State private var isOn = false
     @State private var xhsMode = 1
+    @State private var showXHSConfirm = false
 
     private var stateKey: String { "ZBEnabled_\(module.id)" }
 
@@ -26,6 +27,20 @@ struct ModuleDetailView: View {
                         Text("TikTok 的液态玻璃写入暂未启用；当前仅保留只读检查入口，不会写入或复制任何文件。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            if module.kind == .xhs {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("开启前必须断网并退出小红书", systemImage: "airplane.circle.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.orange)
+                        Text("1. 从后台彻底划掉小红书\n2. 打开飞行模式（或关闭 Wi‑Fi 与蜂窝数据）\n3. 回到本页开启\n4. 保持断网打开小红书，确认玻璃出现后再恢复网络")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
                 }
@@ -57,7 +72,9 @@ struct ModuleDetailView: View {
                             ? "直板优化版保留首页、底栏、消息、我的和直播的玻璃效果，笔记、搜索和视频使用直板布局。"
                             : "全局版开启所有已识别的玻璃效果。")
                         if isOn { Text("更改模式后，关闭再开启才会生效。") }
-                        Text("不锁定配置文件以确保小红书能正常加载 MMKV；若后续被写回，重新开启一次即可。")
+                        Text("开启前请务必断网（飞行模式或关闭 Wi‑Fi 与蜂窝数据）并彻底退出小红书；写入后先断网启动小红书确认玻璃出现，再恢复网络，否则联网同步很容易把配置覆盖回去。")
+                            .foregroundStyle(.orange)
+                        Text("写入前会校验最近运行版本与配置是否仍在变化；不锁定配置文件以确保小红书能正常加载 MMKV。")
                     case .qq: Text("QQ 9.3.95 需要 iOS 27 或更高版本，不支持 SE 机型。")
                     case .dp: Text("开启后会锁定配置文件，还原时解锁。")
                     case .wechat: Text("开启后会锁定当前账号的缓存，还原时解锁。")
@@ -109,6 +126,12 @@ struct ModuleDetailView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .alert("请先断网并完全退出小红书", isPresented: $showXHSConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("已断网并退出，继续开启") { performSwitch(true) }
+        } message: {
+            Text("请确认：已从后台彻底划掉小红书，并已打开飞行模式或关闭 Wi‑Fi 与蜂窝数据。\n\n写入后请保持断网打开小红书，确认玻璃效果出现后再恢复网络；联网状态开启容易被小红书服务端配置覆盖。")
+        }
         .navigationTitle(module.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -143,6 +166,15 @@ struct ModuleDetailView: View {
     }
 
     private func setSwitch(_ on: Bool) {
+        guard !running else { return }
+        if on && module.kind == .xhs && !isOn {
+            showXHSConfirm = true
+            return
+        }
+        performSwitch(on)
+    }
+
+    private func performSwitch(_ on: Bool) {
         guard !running else { return }
         let selectedOption = module.kind == .xhs && on ? xhsMode : option
         let prev = isOn

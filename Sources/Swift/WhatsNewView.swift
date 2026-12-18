@@ -13,21 +13,18 @@ struct WhatsNewView: View {
         let detail: String
     }
 
-    /// 本版本新增内容（v2.1 与紧急更新合并发布，下次发版时同步更新）。
+    /// 本版本新增内容（v2.1.1，下次发版时同步更新）。
     /// 顺序：新增应用 → 问题修复 → 新增功能。
     private let features: [Feature] = [
-        Feature(id: "apps", icon: "app.badge",
-                title: "新增应用：企业微信",
-                detail: "新增企业微信液态玻璃模块，支持旧版 MMKV 与 CRC 重算。"),
+        Feature(id: "xhs", icon: "book.fill",
+                title: "小红书稳定性加强",
+                detail: "写入前核验最近运行版本与配置是否仍在变化，折叠机型数组补充具体机型名；详情页新增断网提示与开启前确认，降低被服务端写回的概率。"),
         Feature(id: "fix", icon: "wrench.and.screwdriver",
                 title: "问题修复",
-                detail: "修复小红书模块兼容问题与启动白屏。"),
-        Feature(id: "backup", icon: "externaldrive.badge.icloud",
-                title: "备份与恢复",
-                detail: "支持 iCloud 云盘镜像，以及 .zbbackup 备份包的导出与导入恢复。"),
-        Feature(id: "update", icon: "arrow.triangle.2.circlepath",
-                title: "检查更新与 IPA 下载",
-                detail: "关于页可检查 GitHub Release 新版本，支持复制下载链接或带进度下载 IPA。")
+                detail: "修复自查页「签名身份」误报：SideStore / LCSign 重签后不再显示异常，也无需修改 Bundle ID；诊断报告补充签名身份信息。"),
+        Feature(id: "sandbox", icon: "bolt.horizontal",
+                title: "沙盒检测优化",
+                detail: "VoiceShortcuts 握手失败或连接中断时立即返回并短暂复用失败结果，无可用逃逸通道时跳过耗时扫描，减少界面长时间转圈。")
     ]
 
     var body: some View {
@@ -44,7 +41,7 @@ struct WhatsNewView: View {
                         .font(.largeTitle.bold())
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
-                    Text("感谢更新！本次 \(version) 合并发布带来以下内容。")
+                    Text("感谢更新！本次 \(version) 带来以下改进。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

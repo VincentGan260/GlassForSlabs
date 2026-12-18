@@ -129,6 +129,81 @@ void ZBDebugLog(NSString *fmt, ...) {
     return groups;
 }
 
+- (NSDictionary<NSString *, id> *)signatureIdentityStatus {
+    NSString *installed = NSBundle.mainBundle.bundleIdentifier ?: @"";
+    NSString *appID = @"";
+    NSString *signingID = @"";
+    dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY | RTLD_LOCAL);
+    // 与 entitledAppGroups 相同：函数指针签名必须与 Security 导出完全一致。
+    typedef void *(*create_fn)(CFAllocatorRef);
+    typedef CFTypeRef (*copy_ent_fn)(void *, CFStringRef, CFErrorRef *);
+    create_fn create = (create_fn)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    copy_ent_fn copyEnt = (copy_ent_fn)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    if (create && copyEnt) {
+        void *task = create(kCFAllocatorDefault);
+        if (task) {
+            CFTypeRef v = copyEnt(task, CFSTR("application-identifier"), NULL);
+            if (v && CFGetTypeID(v) == CFStringGetTypeID()) appID = [(__bridge_transfer NSString *)v copy];
+            else if (v) CFRelease(v);
+            CFRelease(task);
+        }
+    }
+    typedef int32_t (*copy_self_fn)(void **);
+    typedef int32_t (*copy_info_fn)(void *, uint32_t, CFDictionaryRef *);
+    copy_self_fn copySelf = (copy_self_fn)dlsym(RTLD_DEFAULT, "SecCodeCopySelf");
+    copy_info_fn copyInfo = (copy_info_fn)dlsym(RTLD_DEFAULT, "SecCodeCopySigningInformation");
+    if (copySelf && copyInfo) {
+        void *code = NULL;
+        if (copySelf(&code) == 0 && code) {
+            CFDictionaryRef info = NULL;
+            if (copyInfo(code, 0, &info) == 0 && info) {
+                CFTypeRef ident = CFDictionaryGetValue(info, CFSTR("identifier"));
+                if (ident && CFGetTypeID(ident) == CFStringGetTypeID()) signingID = [(__bridge NSString *)ident copy];
+                CFRelease(info);
+            }
+            CFRelease(code);
+        }
+    }
+
+    // application-identifier 形如 TEAMID.com.example.app；没有该 entitlement 时退回 signing identifier。
+    NSString *sigBundle = @"";
+    if (appID.length) {
+        NSRange dot = [appID rangeOfString:@"."];
+        sigBundle = dot.location != NSNotFound ? [appID substringFromIndex:dot.location + 1] : appID;
+    } else if (signingID.length) {
+        sigBundle = signingID;
+    }
+    BOOL wildcard = [sigBundle containsString:@"*"];
+    BOOL mismatch = NO;
+    if (sigBundle.length && installed.length)
+        mismatch = wildcard || ![sigBundle isEqualToString:installed];
+    NSString *sigLabel = appID.length ? appID : (signingID.length ? signingID : @"(none)");
+    // 注意：SideStore / LCSign 等使用原证书固定包名重签时，application-identifier 里的包名
+    // 常与安装 Bundle ID 不同（如 com.K5Pg.5Wjq4 vs com.vct.glassforslabs），实测仍可正常使用
+    // hotd0g。这里仅记录两者是否一致，不再据此判断 VoiceShortcuts 会拒绝连接；
+    // 是否可用以下方 VoiceShortcuts 探测与当前利用链结果为准。
+    NSString *detail;
+    if (mismatch) {
+        if (wildcard) {
+            detail = [NSString stringWithFormat:@"签名写入的是通配符标识 %@，与安装 Bundle ID %@ 不同。SideStore / LCSign 重签时较常见，通常不影响 hotd0g；是否可用以 VoiceShortcuts 与当前利用链检测结果为准，无需因此修改 Bundle ID。", sigLabel, installed];
+        } else {
+            detail = [NSString stringWithFormat:@"签名写入的标识为 %@（包名 %@），与当前安装 Bundle ID %@ 不同。SideStore / LCSign 使用原证书固定包名重签时很常见，实测不影响 hotd0g；是否可用以 VoiceShortcuts 与当前利用链检测结果为准，无需修改 Bundle ID（改包名会更换 App 容器，导致本机备份丢失）。", sigLabel, sigBundle, installed];
+        }
+    } else if (sigBundle.length) {
+        detail = [NSString stringWithFormat:@"签名标识 %@ 与安装 Bundle ID %@ 一致。", sigLabel, installed];
+    } else {
+        detail = [NSString stringWithFormat:@"无法读取签名标识；是否可用以 VoiceShortcuts 与当前利用链检测结果为准（安装 Bundle ID：%@）。", installed];
+    }
+    return @{ @"ok": @YES,
+              @"mismatch": @(mismatch),
+              @"wildcard": @(wildcard),
+              @"installedBundleID": installed,
+              @"applicationIdentifier": appID,
+              @"signingIdentifier": signingID,
+              @"signatureBundleID": sigBundle,
+              @"detail": detail };
+}
+
 - (NSString *)resolvedAppGroup {
     // 玻璃助手验证可用的是 group.com.example.wcduoglass（worse_query 需要真实的 App Group
     // 容器，自定义名称的 group.com.vct.glassforslabs 在重签后通常并不存在）。
@@ -419,7 +494,19 @@ static NSString *ZBContainerFromInodeScan(NSString *bundleID, NSMutableString *l
     }
     ZBDebugLog(@"locating container for %@", bundleID);
     NSString *path = [self fastContainerForBundle:bundleID log:local];
-    if (!path) path = ZBContainerFromInodeScan(bundleID, local, 20.0);
+    if (!path) {
+        // inode 全盘扫描非常慢（实测可达数分钟）。如果当前没有任何可用的逃逸通道
+        // （hotd0g 前置不满足且 worse_query 也失败），即使扫到容器路径也拿不到授权，
+        // 直接跳过扫描，避免界面长时间转圈。
+        NSDictionary *status = [ISBBridge.shared probeSandboxStatus];
+        if ([status[@"ok"] boolValue]) {
+            path = ZBContainerFromInodeScan(bundleID, local, 20.0);
+        } else {
+            NSString *detail = status[@"detail"] ?: @"未知";
+            ZBDebugLog(@"skip inode scan bundle=%@ (no viable route: %@)", bundleID, detail);
+            [local appendFormat:@"沙盒授权通道不可用，已跳过 inode 扫描：%@\n", detail];
+        }
+    }
     if (path.length) _containerCache[bundleID] = path;
     ZBDebugLog(@"container %@ => %@", bundleID, path ?: @"(nil)");
     return path;

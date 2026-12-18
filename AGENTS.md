@@ -3,7 +3,7 @@
 > 本文档写给后续接手本项目的 AI / 开发者。它记录项目结构、构建方式、模块契约、数据落盘位置、
 > 真机部署经验和已知技术债。**当前功能已由用户确认可用；除明确要求外，不要为了“整洁”顺手重构模块行为。**
 >
-> - 对应代码版本：v2.1（build 21，紧急更新与 2.1 合并发布），Bundle ID：`com.vct.glassforslabs`
+> - 对应代码版本：v2.1.1（build 22），Bundle ID：`com.vct.glassforslabs`
 > - 最低系统：iOS 26.0（arm64，仅 iPhone）
 > - 许可证：GPL-3.0-or-later
 > - 代码规模：Sources 约 1.3 万行（SwiftUI + Objective-C）
@@ -41,7 +41,7 @@
 
 - 操作前必须**完全退出目标 App**，否则旧配置可能被写回。
 - 备份默认保存在**本 App 容器**的 `Documents/Backups/`；卸载本工具、换签名或换 Bundle ID 会导致容器内备份丢失。可在「关于 → 备份与恢复」开启 iCloud 云盘镜像（需用户手动开启，默认关闭）或导出 `.zbbackup` 备份包；镜像会把备份复制到 `iCloud 云盘/直板也要玻璃备份/Backups`，首次连上云端时若本地为空会自动回填。
-- 重签安装时：保持原 Bundle ID、保持官方 IPA 结构；v2.1 默认 entitlements 为空（不含 App Groups），重签时保持留空即可。
+- 重签安装时：保持原 Bundle ID、保持官方 IPA 结构；v2.1 起默认 entitlements 为空（不含 App Groups），重签时保持留空即可。
 - 开启后很多模块会冻结目标文件或缓存以防目标 App 写回；关闭/还原时解冻。
 
 ---
@@ -73,14 +73,14 @@ zsh scripts/build.sh
 4. 组装 app：`Resources/Info.plist`、`OpenSourceNotice.txt`、`LICENSE`、`AppLogo.png`；把 `Resources/AppIcons/*.png` 复制为 `ModuleIcon_<文件名>.png`；用 `actool` 编译 `Resources/AppIcon.icon`（要求生成 `Assets.car`）；复制 XHS profile、`AnimationManifest.json`、`NativeIconManifest.json`、`TabbarAnimation/`；合并图标信息到 Info.plist。
 5. ad-hoc 签名：默认用空的 `Resources/ZhiBanGlass.entitlements`（不含 App Groups；可用 `ZB_ENTITLEMENTS=/path/to/plist` 覆盖），然后打包。
 
-产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.ipa`，约 7.6 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
+产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.1.ipa`，约 7.5 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
 
 ### 版本号
 
 手动改 `Resources/Info.plist`：
 
-- `CFBundleShortVersionString`：当前 `2.1`
-- `CFBundleVersion`：当前 `21`（合并紧急更新后的构建号；v2.1 原为 build 20）
+- `CFBundleShortVersionString`：当前 `2.1.1`
+- `CFBundleVersion`：当前 `22`
 
 升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
 
@@ -305,12 +305,17 @@ SwiftUI（RootView / ModuleDetailView）
 ### xhs（`ZBXHSStore.m`，719 行，配置基线来自 Resources 下两份 JSON profile）
 - 目标：`Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation`（JSON）与
   `.../KVPairs/specialCharacter/c79ecfc23ec6bfdefa17a0faa8d3e7aa`（+ `.crc`，MMKV v3）。
-- 同时写 representation JSON 与 MMKV：打开玻璃开关，并把家族通用前缀（`iPhone` / `iPad` / `iPod`，由 `XHSFamilyPrefix` 生成）写入折叠机型数组 `ios_device_foldable_arr`（JSON 为原生字符串数组，MMKV 为 NSKeyedArchiver 归档），`ios_device_foldable_use_once = true`——9.59.1 中全局玻璃与原生底栏玻璃都要求 `XYDevice.isFoldable` 为真；不写具体机型名，不锁死机型。
+- 同时写 representation JSON 与 MMKV：打开玻璃开关，并把家族通用前缀（`iPhone` / `iPad` / `iPod`，由 `XHSFamilyPrefix` 生成）、profile 映射出的具体机型名（如 `iPhone 17 Pro`，对齐 Red Glass 的精确匹配兼容）以及设备标识（如 `iPhone18,1`）合并写入折叠机型数组 `ios_device_foldable_arr`（JSON 为原生字符串数组，MMKV 为 NSKeyedArchiver 归档），`ios_device_foldable_use_once = true`——9.59.1 中全局玻璃与原生底栏玻璃都要求 `XYDevice.isFoldable` 为真。
 - 模式：`variant=0` 全局版（`XHS-activation-profile.json`，打开全部已识别开关）；`variant=1` 直板优化版（`XHS-phone-profile.json`，关闭笔记/搜索/视频等 Duo 布局开关；**界面默认与批量默认都是 1**）。
 - 写入前校验 JSON 与 MMKV 一致性、CRC、序列号；失败回滚。
+- 新增（对齐 Red Glass 1.1.4 的防回写前置校验）：
+  - `XHSVerifyRecentLaunchVersion`：读取 `Library/Preferences/com.xingin.discover.plist` 的 `NowVersionHasLaunchedOnce` 与 `com.xycanvas.lastAppLaunchVersion`，要求两条都是有效版本串、彼此相等，且等于小红书安装包 `CFBundleShortVersionString`（经 LSApplicationProxy 读取）；不一致则拒绝写入，提示先启动一次当前版本并完全退出。
+  - `XHSConfigStillMatches`：三份配置读入后、写入前重新读取并逐字节比较，若已被改动（小红书未退干净/仍在回写）则中止写入。
+  - `applyMode:` 的机型数组合并 JSON 与 MMKV 已有条目，并追加家族前缀、profile 映射的具体机型名 `matchName` 与设备标识；`disableLog:` 仍按 `matchName` 前缀移除命中项。
 - 备份：`Documents/Backups/XHS/state.plist`（绑定容器，容器变化时旧基线归档为 `state-stale-*`）；`disableLog:` 为无备份时的兜底关闭（写关闭值并移除当前机型折叠匹配项）。
-- 防回写：早期实现曾对 representation JSON、MMKV 与 `.crc` 调用 `ZBSetFrozen` 锁定（`UF_IMMUTABLE` + 去写位），但小红书启动时需要以 `O_RDWR` 打开并 mmap MMKV；文件不可写会导致加载失败、玻璃效果反而消失（写入校验通过但界面不生效）。当前实现已移除重新锁定：`applyMode:`、`restoreLog:`、`disableLog:` 与 `inspectWithLog:` 都会解除旧版本遗留锁，写后保持三份文件可读写；启动时 `AppState.init` 无条件调用 `ZBXHSStore.unlockLegacyLocks`（仅用 `fastContainerForBundle` 快速通道，不触发 inode 扫描）自动解除旧锁。是否会被小红书写回仍需真机后续验证。
-- 机型识别与写入：`XHSDeviceIdentifier` 用 `sysctl hw.machine`（真机返回 `iPhone18,1`），不再用返回主板代号（`V53AP`）的 `hw.model`。profile 的 `deviceModelNames` 只用于本地自检、日志展示与关闭时移除命中项（`XHSMatchName`，如 `iPhone 17 Pro`）；真正写入 `ios_device_foldable_arr` 的始终是家族通用前缀（`XHSFamilyPrefix`：`iPhone` / `iPad` / `iPod`，兜底 `iPhone`），确保所有满足系统条件的同家族设备命中、不锁死具体机型。`XHSCommitConfig` 语义校验仍同时支持开启（期望生效）与关闭（期望不生效）。
+- 防回写：早期实现曾对 representation JSON、MMKV 与 `.crc` 调用 `ZBSetFrozen` 锁定（`UF_IMMUTABLE` + 去写位），但小红书启动时需要以 `O_RDWR` 打开并 mmap MMKV；文件不可写会导致加载失败、玻璃效果反而消失（写入校验通过但界面不生效）。当前实现已移除重新锁定：`applyMode:`、`restoreLog:`、`disableLog:` 与 `inspectWithLog:` 都会解除旧版本遗留锁，写后保持三份文件可读写；启动时 `AppState.init` 无条件调用 `ZBXHSStore.unlockLegacyLocks`（仅用 `fastContainerForBundle` 快速通道，不触发 inode 扫描）自动解除旧锁。
+- 使用侧提示：界面文案已要求开启前打开飞行模式/断网，写入后先断网启动小红书确认效果再恢复网络（Red Glass 原文要求），避免小红书联网同步覆盖本地配置；联网后是否仍会被服务端写回仍需真机长期观察。
+- 机型识别与写入：`XHSDeviceIdentifier` 用 `sysctl hw.machine`（真机返回 `iPhone18,1`），不再用返回主板代号（`V53AP`）的 `hw.model`。`deviceModelNames` 用于映射 `matchName`（如 `iPhone 17 Pro`），用于写入、本地语义校验与关闭时移除命中项；同时保留家族通用前缀以覆盖未映射机型。`XHSCommitConfig` 语义校验仍同时支持开启（期望生效）与关闭（期望不生效）。
 - 已知问题：profile/配置键仍按小红书 9.59.1 写死。
 
 ### tiktok（`ZBTikTokStore.m`，485 行）
@@ -402,11 +407,11 @@ SwiftUI（RootView / ModuleDetailView）
    - 已删除 `probeWithContainer:…saveCopy:`、`Documents/TTProbe` 样本/tree/report 复制、`applyMode:` 及全部写入辅助与 `Resources/TikTokAB/*.bin`；`inspectWithLog:` 只在内存中扫描并写操作日志，不写任何文件。`AppState.init` 启动时会清理旧版本遗留的 `Documents/TTProbe` 目录。
    - enable 仍被 `ISBBuiltinModules.m` 直接拒绝，`supportsDisable:NO`，只有 restore 可用；后续重新适配写入时需补齐 AB/Libra 写入与 UI 模式选择器。
    - 备份持久化依赖 hotd0g 对 iCloud 云盘的写权限（`ZBCloudDriveGrant`），尚未真机实测；失败时页面会显示原因，导出/导入备份包不依赖该权限。
-2. **小红书防回写 / 机型识别（已修正，仍需真机长期验证）**
+2. **小红书防回写 / 机型识别（已加强，仍需真机长期验证）**
    - 早期版本的锁定（`ZBSetFrozen`）会阻塞小红书以 `O_RDWR` 打开 MMKV，导致配置加载失败、开启后反而不生效；当前已改为写入后保持可读写，并在启动/检查/写入前解除旧版本锁定。
-   - 当前版本保留 `hw.machine` 机型识别（`iPhone18,1` → `iPhone 17 Pro`），但写入 `ios_device_foldable_arr` 统一使用家族通用前缀（`iPhone` / `iPad` / `iPod`），不写具体机型名、不锁死机型；`deviceModelNames` 仅用于本地语义校验、日志展示与关闭时移除命中项（`XHSMatchName`）。
+   - 已对齐 Red Glass 1.1.4 的防回写流程：写入前核验最近运行版本（两条偏好记录 + 安装版本）、检测配置写入前是否仍在变化、写入含具体机型名（`iPhone 17 Pro`）的折叠数组，并在界面提示断网/飞行模式首启。
    - profile/兼容机型仍按 9.59.1 写死，App 升级后键位可能变化。
-   - 解锁后小红书联网同步是否会再次写回配置尚未实测；如复现，可加入“仅锁 JSON 不锁 MMKV”或延迟锁定等更细粒度方案再验证。
+   - 联网后小红书服务端同步是否仍会写回配置尚未真机长期实测；如复现，优先确认是否按提示断网首启，再考虑更细粒度的保护方案。
 3. **ZBBackend 并发与校验问题**
    - `_containerCache` 读写无锁（约 `:89`、`:411-423`）；`directContainerForBundle` 的 `static BOOL containersTreeGranted`（约 `:356-364`）无锁。
    - `container:belongsToBundle:` 在约 `:294` 无条件 `return YES;`，容器归属校验形同虚设，容器错配时可能写错目录。
@@ -436,7 +441,7 @@ SwiftUI（RootView / ModuleDetailView）
 ### 9.3 文案 / 版本 / 调试残留
 
 12. **版本号和文案硬编码**
-    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1（build 21）。
+    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1.1（build 22）。
     - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.2.0、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
 13. **调试入口残留**：`AppState.init` 的 `-zb-selftest`、`-zb-off` 启动参数仍在正式构建中（`Models.swift:236-258`）。历史上还曾有 `ZB_WECOM_TEST`、`runCommand:`、`ZBFeishuStore`，已在 2.7 删除；扫描时 `build/obj` 里出现过陈旧 `ExptInsert.o`，现已在 `build.sh` 中通过 `rm -f "$BUILD"/obj/*.o` 修复（当前 build/obj 仅剩 25 个正常 .o）。
 14. **构建脚本抑制警告**：`scripts/build.sh:26` 使用 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`，会掩盖格式串/ARC/废弃 API 问题；`Hotd0gShim.m` 大量使用 KVC（`valueForKey:@"scope"` 等）与 `performSelector:`，属于私有/脆弱用法，系统更新可能失效。
@@ -447,10 +452,7 @@ SwiftUI（RootView / ModuleDetailView）
 
 17. **没有自动化测试**：只有 CI 头文件语法检查 + 构建；验证依赖真机手工操作。改 store 写入逻辑时务必保留“备份 + 回读校验 + 失败回滚”模式。
 18. **构建脚本特性**：输出到仓库上一级目录；`actool` 依赖 `Resources/AppIcon.icon` 且断言 `Assets.car` 非空；`Resources/AppIcons/*.png` 缺失时图标回退 SF Symbol。
-19. **当前工作区有未提交/未跟踪改动**（截至 v2.1）：
-    - 已修改：`README.md`、`Resources/Info.plist`、`Resources/OpenSourceNotice.txt`、`Resources/ZhiBanGlass.entitlements`、`Sources/ObjC/IoSBosed/ISBBuiltinModules.m`、`Sources/ObjC/ZBStores.h`、`Sources/ObjC/ZBStoreCommon.m`、`Sources/ObjC/ZBTikTokStore.m`、`Sources/ObjC/ZBXHSStore.m`、`Sources/Swift/Models.swift`、`Sources/Swift/ModuleDetailView.swift`、`Sources/Swift/FAQView.swift`、`Sources/Swift/AboutView.swift`、`Sources/Swift/RootView.swift`、`scripts/build.sh`；已删除 `Resources/TikTokAB/*.bin`
-    - 未跟踪：`AGENTS.md`、`Resources/AppIcons/wecom.png`、`Sources/ObjC/ZBWeComStore.m`、`Sources/Swift/BackupStore.swift`、`Sources/Swift/BackupView.swift`
-    - 接手时先 `git status`，不要丢弃这些改动；除非用户要求，不要擅自 commit/push。
+19. **工作区状态**（截至 v2.1.1 / build 22）：此前的未跟踪/未提交改动已随 v2.1.1 一并提交。接手时仍先 `git status`，不要丢弃任何未提交改动；除非用户要求，不要擅自 commit/push。
 
 ---
 
@@ -463,7 +465,7 @@ SwiftUI（RootView / ModuleDetailView）
   - 当前版本 IPA 默认不含任何 entitlements；重签时保持 Entitlements 留空即可，不要额外添加 App Groups（旧版 IPA 需手动清空），否则易白屏/黑屏/闪退；
   - 保留当前 App 容器中的 `Documents/Backups` 才能还原；卸载或换签名前先还原，或到「关于 → 备份与恢复」开启 iCloud 云盘镜像 / 导出 .zbbackup 备份包。
 - **向真机传 IPA（devicectl copy）的坑**：
-  - 单文件必须写完整目标路径，如 `--destination 'Documents/直板也要玻璃_2.1.ipa'`；
+  - 单文件必须写完整目标路径，如 `--destination 'Documents/直板也要玻璃_2.1.1.ipa'`；
   - **绝不能写 `--destination 'Documents/'`**：会覆盖目标 App 的 Documents 目录为文件（历史上发生过，导致原容器日志和微信备份丢失）；
   - 目录投送需要本地非空目录，destination 用 `Documents`（空目录投送会报 error 7000）。
 - 真机测试前重启目标 App 并完全退出；按模块提供的自查步骤（iCloud 云盘、VoiceShortcuts、文件 App 本地存储）检查 `关于` 页状态。

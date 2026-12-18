@@ -176,6 +176,12 @@ enum DiagnosticsCenter {
         out += "设备: \(device.model) / \(deviceModelIdentifier())\n"
         out += "区域: \(Locale.current.identifier)  时区: \(TimeZone.current.identifier)\n"
         out += "利用链设置: \(preferWQ ? "仅 worse_query（已降级）" : "hotd0g 优先，worse_query 回退")\n"
+        let sig = backend.signatureIdentityStatus() as NSDictionary
+        let sigAppID = sig["applicationIdentifier"] as? String ?? ""
+        let sigSignID = sig["signingIdentifier"] as? String ?? ""
+        let sigBundleID = sig["signatureBundleID"] as? String ?? ""
+        let sigMismatch = (sig["mismatch"] as? NSNumber)?.boolValue ?? false
+        out += "签名身份: application-identifier=\(sigAppID.isEmpty ? "(none)" : sigAppID)  signing-identifier=\(sigSignID.isEmpty ? "(none)" : sigSignID)  签名BundleID=\(sigBundleID.isEmpty ? "(none)" : sigBundleID)  \(sigMismatch ? "与安装 Bundle ID 不同（SideStore/LCSign 重签常见，不代表 hotd0g 不可用）" : "一致或未读取")\n"
         out += "后端诊断: \(backend.diagnostic())\n"
         out += "最近成功通道: \(backend.lastRoute())\n"
 

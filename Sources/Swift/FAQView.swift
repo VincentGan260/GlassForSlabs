@@ -58,7 +58,7 @@ private enum FAQContent {
             ),
             ChecklistItem(
                 id: "c4", index: "4", title: "保持原 Bundle ID，不注入插件",
-                how: "使用官方 IPA，不修改 Bundle ID，不注入 tweak 或动态库。",
+                how: "使用官方 IPA，不修改 Bundle ID，不注入 tweak 或动态库。SideStore / LCSign 重签时签名标识里的包名与安装 Bundle ID 不同是常见现象，实测不影响 hotd0g，无需为了签名标识去改包名（改包名会更换 App 容器，导致备份丢失）。",
                 failure: "无法启动，或容器定位、签名环境异常。"
             )
         ]),
@@ -132,7 +132,7 @@ private enum FAQContent {
         FAQEntry(
             id: "e2",
             symptom: "提示「VoiceShortcuts 未响应」/ 日志 getVoiceShortcuts 或 resolveBookmarkData 8 秒超时",
-            cause: "com.apple.siri.VoiceShortcuts.xpc 在 8 秒内没有回复：刚开机、系统繁忙或服务异常。",
+            cause: "com.apple.siri.VoiceShortcuts.xpc 在 8 秒内没有回复：刚开机、系统繁忙或服务异常。SideStore / LCSign 重签后签名标识与安装 Bundle ID 不同是常见现象，不影响 hotd0g，无需改包名。",
             fix: "解锁设备稍等几秒再检测；划掉大量后台应用或重启设备。连接超时后不会再被误判为已连接，重新检测会重建连接。"
         ),
         FAQEntry(
@@ -222,6 +222,7 @@ private enum FAQLogic {
         isPhone: Bool,
         groups: [String],
         availableGroup: String?,
+        signature: NSDictionary?,
         xpcOK: Bool,
         carrierOK: Bool,
         prereqError: String,
@@ -232,6 +233,7 @@ private enum FAQLogic {
     ) -> [LiveCheck] {
         var out: [LiveCheck] = []
         let versionText = "\(systemName) \(systemVersion)"
+        let sigMismatch = (signature?["mismatch"] as? NSNumber)?.boolValue ?? false
 
         // 1. 系统版本
         if major < 26 {
@@ -270,6 +272,25 @@ private enum FAQLogic {
             out.append(LiveCheck(id: "sign", title: "安装签名", value: "声明 \(groups.count) 个但容器不可用",
                                  detail: "hotd0g 不受影响，但 worse_query 不可用。免费签名请清空 App Groups 权限，避免启动白屏 / 黑屏。",
                                  level: .warn))
+        }
+
+        // 3b. 签名标识与安装 Bundle ID 是否一致：仅作信息展示。
+        // SideStore / LCSign 使用原证书固定包名重签时两者常不同，实测不影响 hotd0g，
+        // 不能据此判失败；是否可用以 VoiceShortcuts 探测与当前利用链结果为准。
+        if let signature {
+            let sigBundle = signature["signatureBundleID"] as? String ?? ""
+            let sigDetail = signature["detail"] as? String ?? ""
+            if sigMismatch {
+                out.append(LiveCheck(id: "sigid", title: "签名身份",
+                                     value: xpcOK ? "签名标识不同（可用）" : "签名标识不同",
+                                     detail: sigDetail, level: xpcOK ? .ok : .warn))
+            } else if !sigBundle.isEmpty {
+                out.append(LiveCheck(id: "sigid", title: "签名身份", value: "一致",
+                                     detail: sigDetail, level: .ok))
+            } else {
+                out.append(LiveCheck(id: "sigid", title: "签名身份", value: "未读取",
+                                     detail: sigDetail, level: .info))
+            }
         }
 
         // 4. 当前利用链
@@ -432,6 +453,7 @@ struct FAQView: View {
                 availableGroup = group
                 break
             }
+            let signature = backend.signatureIdentityStatus() as NSDictionary
             let prereq = backend.hotd0gPrereqStatus() as NSDictionary
             let xpcOK = (prereq["xpc"] as? NSNumber)?.boolValue ?? false
             let carrierOK = (prereq["carrier"] as? NSNumber)?.boolValue ?? false
@@ -448,6 +470,7 @@ struct FAQView: View {
                 isPhone: isPhone,
                 groups: groups,
                 availableGroup: availableGroup,
+                signature: signature,
                 xpcOK: xpcOK,
                 carrierOK: carrierOK,
                 prereqError: prereqError,
@@ -553,3 +576,4 @@ struct FAQView: View {
         }
     }
 }
+

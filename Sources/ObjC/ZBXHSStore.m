@@ -36,6 +36,8 @@
 #import "ZBBackend.h"
 #import <zlib.h>
 #import <sys/sysctl.h>
+#import <objc/message.h>
+#import <dlfcn.h>
 
 static NSString *const kXHSBundle = @"com.xingin.discover";
 static NSString *const kXHSRepRel = @"Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation";
@@ -289,6 +291,110 @@ static BOOL XHSEvaluateEnabled(NSDictionary *rep, NSDictionary *mmkv, NSDictiona
     if (mmkvMaster) *mmkvMaster = mm;
     if (mmkvModel) *mmkvModel = mModel;
     return jm && mm && jModel && mModel;
+}
+
+#pragma mark - 最近运行版本 / 配置稳定性校验
+
+/// 版本串校验：与 Red Glass 的最近运行版本核验保持一致（1–63 字节，仅数字和点，首尾为数字）。
+static BOOL XHSIsValidVersionString(id value) {
+    if (![value isKindOfClass:NSString.class]) return NO;
+    NSString *s = (NSString *)value;
+    if (s.length == 0 || s.length >= 64) return NO;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"0123456789."];
+    if ([s rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) return NO;
+    NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+    return [digits characterIsMember:[s characterAtIndex:0]] &&
+           [digits characterIsMember:[s characterAtIndex:s.length - 1]];
+}
+
+/// 读取小红书的安装版本（CFBundleShortVersionString）。优先 LaunchServices 代理属性，失败时回退到 bundle Info.plist。
+static NSString *XHSInstalledShortVersion(NSMutableString *log) {
+    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY | RTLD_LOCAL);
+    Class proxyClass = NSClassFromString(@"LSApplicationProxy");
+    SEL sel = NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if (!proxyClass || ![proxyClass respondsToSelector:sel]) {
+        [log appendString:@"未能通过 LaunchServices 读取小红书安装版本\n"];
+        return nil;
+    }
+    id proxy = ((id (*)(id, SEL, NSString *))objc_msgSend)(proxyClass, sel, kXHSBundle);
+    if (!proxy) {
+        [log appendString:@"未能通过 LaunchServices 定位小红书\n"];
+        return nil;
+    }
+    SEL shortSel = NSSelectorFromString(@"shortVersionString");
+    if ([proxy respondsToSelector:shortSel]) {
+        id v = ((id (*)(id, SEL))objc_msgSend)(proxy, shortSel);
+        if ([v isKindOfClass:NSString.class] && [(NSString *)v length]) return v;
+    }
+    @try {
+        id v = [proxy valueForKey:@"shortVersionString"];
+        if ([v isKindOfClass:NSString.class] && [(NSString *)v length]) return v;
+    } @catch (__unused NSException *e) {}
+    SEL bundleSel = NSSelectorFromString(@"bundleURL");
+    if ([proxy respondsToSelector:bundleSel]) {
+        id u = ((id (*)(id, SEL))objc_msgSend)(proxy, bundleSel);
+        if ([u isKindOfClass:NSURL.class]) {
+            NSString *infoPath = [[(NSURL *)u path] stringByAppendingPathComponent:@"Info.plist"];
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:infoPath];
+            id v = info[@"CFBundleShortVersionString"];
+            if ([v isKindOfClass:NSString.class] && [(NSString *)v length]) return v;
+        }
+    }
+    [log appendString:@"未能读取小红书安装版本\n"];
+    return nil;
+}
+
+/// 写入前核验“最近运行版本”：
+/// com.xingin.discover.plist 中 NowVersionHasLaunchedOnce 与 com.xycanvas.lastAppLaunchVersion 必须是
+/// 相同且有效的版本串，并与当前安装的 CFBundleShortVersionString 一致；否则说明小红书尚未完成当前版本
+/// 的首次启动（或未完全退出），此时写入会在下次启动时被升级/同步流程覆盖。
+static BOOL XHSVerifyRecentLaunchVersion(NSString *container, NSMutableString *log, NSString **errorOut) {
+    NSString *prefsDir = [container stringByAppendingPathComponent:@"Library/Preferences"];
+    [ZBBackend.shared grantAccess:prefsDir];
+    NSData *prefsData = ZBReadData([prefsDir stringByAppendingPathComponent:@"com.xingin.discover.plist"], nil);
+    id plist = prefsData ? [NSPropertyListSerialization propertyListWithData:prefsData options:0 format:NULL error:nil] : nil;
+    if (![plist isKindOfClass:NSDictionary.class]) {
+        // 为了不因个别签名/路由无法读取 Preferences 而阻断写入：无法核验时仅记录提示并继续，
+        // 后面的配置读取与写入校验仍会拦截未安装/未启动的小红书。
+        [log appendString:@"无法读取小红书偏好设置，跳过最近运行版本核验（请确保已打开过当前版本并完全退出）\n"];
+        return YES;
+    }
+    NSDictionary *prefs = (NSDictionary *)plist;
+    id a = prefs[@"NowVersionHasLaunchedOnce"];
+    id b = prefs[@"com.xycanvas.lastAppLaunchVersion"];
+    if (!XHSIsValidVersionString(a) || !XHSIsValidVersionString(b)) {
+        [log appendFormat:@"最近运行版本记录无效：NowVersionHasLaunchedOnce=%@，com.xycanvas.lastAppLaunchVersion=%@\n",
+            [a isKindOfClass:NSString.class] ? a : @"缺失", [b isKindOfClass:NSString.class] ? b : @"缺失"];
+        if (errorOut) *errorOut = @"小红书最近运行版本记录无效，请先打开当前版本的小红书并完全退出后重试";
+        return NO;
+    }
+    if (![(NSString *)a isEqualToString:(NSString *)b]) {
+        [log appendFormat:@"最近运行版本两条记录不一致：NowVersionHasLaunchedOnce=%@，com.xycanvas.lastAppLaunchVersion=%@\n", a, b];
+        if (errorOut) *errorOut = @"小红书最近运行版本两条记录不一致，请先打开当前版本的小红书并完全退出后重试";
+        return NO;
+    }
+    NSString *installed = XHSInstalledShortVersion(log);
+    if (installed.length) {
+        if (![installed isEqualToString:(NSString *)a]) {
+            [log appendFormat:@"安装版本 %@ 与最近运行记录 %@ 不一致\n", installed, a];
+            if (errorOut) *errorOut = [NSString stringWithFormat:
+                @"小红书安装版本 %@ 与最近运行记录 %@ 不一致，请先打开一次当前版本并完全退出后重试", installed, a];
+            return NO;
+        }
+        [log appendFormat:@"最近运行版本核验通过：安装 %@ = 最近运行 %@\n", installed, a];
+    } else {
+        [log appendFormat:@"最近运行版本记录一致（%@），但未能读取安装版本，继续写入\n", a];
+    }
+    return YES;
+}
+
+/// 三份配置文件是否仍与读取时完全一致（检测小红书是否仍在运行并回写配置）。
+static BOOL XHSConfigStillMatches(NSString *repPath, NSString *mmkvPath, NSString *crcPath,
+                                  NSData *repRaw, NSData *mmkvRaw, NSData *crcRaw) {
+    NSData *r = ZBReadData(repPath, nil);
+    NSData *m = ZBReadData(mmkvPath, nil);
+    NSData *c = ZBReadData(crcPath, nil);
+    return r && m && c && [r isEqualToData:repRaw] && [m isEqualToData:mmkvRaw] && [c isEqualToData:crcRaw];
 }
 
 #pragma mark - 实现
@@ -593,6 +699,10 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
 
     NSString *container = XHSContainerWithGrant(log);
     if (!container) return ZBRes(NO, @"未找到小红书，请先安装并打开一次，再刷新。", log, @{});
+    NSString *versionErr = nil;
+    if (!XHSVerifyRecentLaunchVersion(container, log, &versionErr)) {
+        return ZBRes(NO, versionErr ?: @"小红书最近运行版本核验未通过，尚未写入", log, @{});
+    }
     NSString *repPath = nil, *mmkvPath = nil, *crcPath = nil;
     XHSConfigPaths(container, &repPath, &mmkvPath, &crcPath);
     NSData *repRaw = nil, *mmkvRaw = nil, *crcRaw = nil;
@@ -626,11 +736,19 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
     }
 
     // 2) 机型数组：representation JSON 写原生字符串数组，MMKV 写 NSKeyedArchiver 归档。
-    //    保留已有 JSON 数组里的合法条目，再追加家族通用前缀（如 iPhone），让所有满足系统条件的同家族设备命中。
+    //    合并 JSON 与 MMKV 里已有的合法条目，再追加：家族通用前缀（iPhone / iPad / iPod）、
+    //    profile 映射出的具体机型名（如 iPhone 17 Pro，与 Red Glass 一致，兼容可能存在的精确匹配）、
+    //    以及设备标识（iPhone18,1，未映射机型的回退匹配项）。
     NSMutableArray<NSString *> *models = XHSFilteredModelList(rep[modelKey], nil);
-    if (![models containsObject:writePrefix]) {
+    for (NSString *entry in XHSFilteredModelList(XHSUnarchiveArray(mmkv[modelKey]), nil)) {
+        if (![models containsObject:entry]) [models addObject:entry];
+    }
+    NSArray<NSString *> *desiredModels = @[writePrefix ?: @"iPhone", matchName ?: @"", ident ?: @""];
+    for (NSString *entry in desiredModels) {
+        if (![entry isKindOfClass:NSString.class] || entry.length == 0 || entry.length >= kXHSMaxModelLength) continue;
+        if ([models containsObject:entry]) continue;
         while (models.count >= 64) [models removeLastObject];
-        [models addObject:writePrefix];
+        [models addObject:entry];
     }
     if (models.count > 64) [models removeObjectsInRange:NSMakeRange(64, models.count - 64)];
     NSError *archErr = nil;
@@ -682,6 +800,12 @@ static XHSCommitStatus XHSCommitConfig(NSString *repPath, NSString *mmkvPath, NS
     BOOL wasLocked = XHSAnyConfigLocked(repPath, mmkvPath, crcPath);
     if (wasLocked) [log appendString:@"检测到旧版本配置锁定，先解除锁定后写入\n"];
     XHSSetConfigLocked(repPath, mmkvPath, crcPath, NO, log);
+
+    // 写入前确认三份配置自读取后没有被改动：若小红书仍在运行并回写 MMKV，直接中止，避免“写完就被覆盖”。
+    if (!XHSConfigStillMatches(repPath, mmkvPath, crcPath, repRaw, mmkvRaw, crcRaw)) {
+        [log appendString:@"配置在写入前发生变化，可能未完全退出小红书，已中止写入\n"];
+        return ZBRes(NO, @"小红书配置正在变化，请彻底退出小红书（后台也划掉）后重试", log, @{});
+    }
 
     XHSCommitStatus status = XHSCommitConfig(repPath, mmkvPath, crcPath,
                                              repRaw, mmkvRaw, crcRaw,

@@ -510,7 +510,7 @@ struct InstallGuideView: View {
         List {
             Section("侧载安装（免费签名 / SideStore / LiveContainer）") {
                 guideRow("1", "用 SideStore、LiveContainer 或证书工具对 IPA 重新签名后安装。")
-                guideRow("2", "本工具 v2.1（build 21）默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
+                guideRow("2", "本工具 v\(UpdateVersion.current())（build \(UpdateVersion.currentBuild())）默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
                 guideRow("3", "此方式只走 hotd0g 主力通道，worse_query 不可用。")
             }
             Section("带 App Group 的签名（付费开发者证书）") {

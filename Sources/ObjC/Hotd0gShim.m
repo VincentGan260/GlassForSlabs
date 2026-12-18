@@ -71,6 +71,10 @@ extern int sandbox_extension_release(int64_t handle);
 static void (^gLog)(NSString *) = nil;
 static id gConn = nil;
 static id<HDVoiceShortcuts> gProxy = nil;
+// 最近一次握手失败缓存（由 ConnectLock 保护）：避免多条路径/多个 provider 连续重试时
+// 每次都等满 8 秒，表现为界面长时间转圈。
+static NSTimeInterval gLastConnectFailAt = 0;
+static NSString *gLastConnectFailError = nil;
 
 void hd_set_logger(void (^log)(NSString *line)) { gLog = [log copy]; }
 
@@ -314,14 +318,33 @@ NSDictionary *hd_connect(void) {
         return @{ @"ok": @YES, @"protocolReal": @(NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") != nil),
                   @"control": @"reused", @"shortcutCount": @(-1) };
     }
+    // 失败后 3 秒内复用失败结果：连续对多条路径/多个 provider 授权时不再每次等满 8 秒。
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (gLastConnectFailAt > 0 && now - gLastConnectFailAt < 3.0) {
+        NSString *cached = gLastConnectFailError ?: @"harness control did not reply";
+        [lock unlock];
+        L(@"hd_connect: reusing recent failure (%@)", cached);
+        return @{ @"ok": @NO, @"protocolReal": @(NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") != nil),
+                  @"control": @"cached failure", @"error": cached };
+    }
     LoadFrameworks();
 
     Class connCls = NSClassFromString(@"NSXPCConnection");
-    if (!connCls) { [lock unlock]; return @{ @"ok": @NO, @"error": @"NSXPCConnection absent" }; }
+    if (!connCls) {
+        gLastConnectFailAt = now;
+        gLastConnectFailError = @"NSXPCConnection absent";
+        [lock unlock];
+        return @{ @"ok": @NO, @"error": @"NSXPCConnection absent" };
+    }
     gConn = [[connCls alloc] performSelector:NSSelectorFromString(@"initWithMachServiceName:options:")
                                   withObject:@"com.apple.siri.VoiceShortcuts.xpc"
                                   withObject:nil];
-    if (!gConn) { [lock unlock]; return @{ @"ok": @NO, @"error": @"could not create NSXPCConnection" }; }
+    if (!gConn) {
+        gLastConnectFailAt = now;
+        gLastConnectFailError = @"could not create NSXPCConnection";
+        [lock unlock];
+        return @{ @"ok": @NO, @"error": @"could not create NSXPCConnection" };
+    }
 
     // Build the interface from the daemon's REAL protocol so the wire signature
     // cannot be mine to get wrong; fall back to the local declaration only if the
@@ -333,9 +356,27 @@ NSDictionary *hd_connect(void) {
     L(real ? @"interface built from REAL VCVoiceShortcutManagerXPCInterface"
            : @"WARNING: real protocol absent, using local declaration");
     [gConn setRemoteObjectInterface:iface];
+
+    // 握手等待信号量：completion、代理 error handler、连接中断/失效 handler 任意一个先到
+    // 都立刻唤醒，避免服务断连（如签名 ID 不匹配被拒）时白等 8 秒。
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    id stateToken = [NSObject new];
+    __block NSString *transportError = nil;
+    __block BOOL wakeSignaled = NO;
+    void (^wake)(NSString *) = ^(NSString *reason) {
+        BOOL shouldSignal = NO;
+        @synchronized (stateToken) {
+            if (!wakeSignaled) { wakeSignaled = YES; shouldSignal = YES; }
+            if (reason.length && !transportError) transportError = [reason copy];
+        }
+        if (shouldSignal) dispatch_semaphore_signal(sem);
+    };
+
     // 连接被中断/失效后清掉缓存代理，避免下次探测复用坏连接而误报「已连接」。
     __weak id weakConn = gConn;
     void (^dropDeadConnection)(void) = ^{
+        // 先唤醒等待方再去抢 ConnectLock：等待方此刻正持锁等待，先抢锁会死锁。
+        wake(@"connection interrupted");
         NSLock *l = ConnectLock();
         [l lock];
         if (gConn && gConn == weakConn) { gProxy = nil; gConn = nil; }
@@ -348,30 +389,40 @@ NSDictionary *hd_connect(void) {
 
     gProxy = [gConn remoteObjectProxyWithErrorHandler:^(NSError *e) {
         L(@"proxy error: %@ %ld %@", e.domain, (long)e.code, e.localizedDescription);
+        wake([NSString stringWithFormat:@"%@ %ld", e.domain, (long)e.code]);
     }];
 
     // Harness control first. If this does not reply, nothing below it means anything.
     __block NSNumber *count = nil;
     __block NSString *cerr = nil;
-    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     [gProxy getVoiceShortcutsWithCompletion:^(NSArray *shortcuts, NSError *error) {
         if (shortcuts) count = @(shortcuts.count);
         if (error) cerr = [NSString stringWithFormat:@"%@ %ld", error.domain, (long)error.code];
-        dispatch_semaphore_signal(sem);
+        wake(nil);
     }];
     BOOL timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)) != 0;
-    if (timedOut) {
-        L(@"CONTROL getVoiceShortcuts -> NO REPLY within 8s");
+    NSString *tErr = nil;
+    @synchronized (stateToken) { tErr = transportError; }
+    BOOL failed = timedOut || (tErr.length && !count && !cerr);
+    if (failed) {
+        NSString *err = timedOut ? @"harness control did not reply" : (tErr ?: @"connection interrupted");
+        if (timedOut) L(@"CONTROL getVoiceShortcuts -> NO REPLY within 8s");
+        else L(@"CONTROL getVoiceShortcuts -> FAILED: %@", err);
         // 半初始化的连接不能保留：否则下一次 hd_connect 会因 gProxy/gConn 非空而
         // 误判“reusing the live connection”为成功，导致状态检测假阳性。
-        [gConn invalidate];
+        id deadConn = gConn;
         gConn = nil;
         gProxy = nil;
+        gLastConnectFailAt = NSProcessInfo.processInfo.systemUptime;
+        gLastConnectFailError = [err copy];
         [lock unlock];
+        [deadConn invalidate];
         return @{ @"ok": @NO, @"protocolReal": @(real != nil),
-                  @"control": @"no reply within 8s",
-                  @"error": @"harness control did not reply" };
+                  @"control": timedOut ? @"no reply within 8s" : err,
+                  @"error": err };
     }
+    gLastConnectFailAt = 0;
+    gLastConnectFailError = nil;
     L(@"CONTROL getVoiceShortcuts -> count=%@ error=%@", count ?: @"nil", cerr ?: @"none");
     [lock unlock];
     return @{ @"ok": @YES, @"protocolReal": @(real != nil),
