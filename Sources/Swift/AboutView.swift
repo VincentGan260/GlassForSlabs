@@ -174,7 +174,7 @@ struct AboutView: View {
                     Label("安装指南", systemImage: "questionmark.circle")
                 }
             } footer: {
-                Text("侧载 .ipa 默认走 hotd0g，无需 App Group；worse_query 仅作回退，需真实 App Group 且系统不高于 iOS 27.3 beta 1。")
+                Text("重签安装时请按证书选择 Bundle ID，不要添加额外权限。详细检测结果可在「导出错误报告」中查看。")
             }
 
             Section {
@@ -271,7 +271,7 @@ struct AboutView: View {
             } header: {
                 Text("诊断")
             } footer: {
-                Text("导出内容包含设备与系统信息、沙盒链路、本次各应用操作结果与日志、历史失败记录、调试日志和备份清单，可直接发给开发者定位问题。")
+                Text("导出内容包含设备与系统信息、检测结果、操作记录和日志，可直接发给开发者定位问题。")
             }
         }
         .listStyle(.insetGrouped)
@@ -359,6 +359,7 @@ struct SandboxTokenView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("沙盒 Token")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
@@ -425,6 +426,7 @@ struct SandboxSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("沙盒设置")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
@@ -445,61 +447,33 @@ struct CompatibilityView: View {
         List {
             Section("系统要求") {
                 LabeledContent("最低系统", value: "iOS 26.0")
-                LabeledContent("架构", value: "arm64 · iPhone")
+                LabeledContent("设备", value: "iPhone")
                 LabeledContent("当前系统", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
             }
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("hotd0g").font(.headline)
-                    Text("适用于 iOS 15.0 – 27.3 (RC)，不依赖 App Group。默认通道，优先使用。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("worse_query").font(.headline)
-                    Text("App Group 方案，需要签名含真实可用的 App Group；iOS 27.3 beta 2 起已修补，仅作为回退。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("沙盒访问")
-            } footer: {
-                Text("系统版本高于 iOS 27.3 beta 1 或签名不含 App Group 时，worse_query 不可用；hotd0g 还需要开启 iCloud 云盘。")
-            }
-            Section("hotd0g 使用前提") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("1. 已登录 Apple ID 并开启「iCloud 云盘」")
-                        .font(.subheadline.weight(.medium))
-                    Text("设置 → Apple 账户 → iCloud → iCloud 云盘。hotd0g 需要用 iCloud 云盘目录（com~apple~CloudDocs）生成书签载体；未开启时所有授权都会失败，日志出现 no carrier / no carrier bookmark。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("2. 「文件」App 与本地存储可用")
-                        .font(.subheadline.weight(.medium))
-                    Text("fid 路由依赖 com.apple.FileProvider.LocalStorage（“我的 iPhone”）；多数容器路径走 PhotosFileProvider 路由，不受此项影响。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("3. 快捷指令 / VoiceShortcuts 服务可响应")
-                        .font(.subheadline.weight(.medium))
-                    Text("8 秒内无回包会被判为未连接；刚重启或系统繁忙时稍候重试。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("4. 目标应用至少启动过一次")
-                        .font(.subheadline.weight(.medium))
-                    Text("目标容器和配置文件必须已存在；请先打开目标应用再完全退出。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            Section("使用前确认") {
+                tipRow("Bundle ID 按证书选择", "默认保持 com.vct.glassforslabs；使用共享证书导致无法访问时，改成证书对应的包名即可。")
+                tipRow("不要添加额外权限", "重签时保持默认留空，不要额外勾选权限选项。")
+                tipRow("开启 iCloud 云盘", "设置 → Apple 账户 → iCloud → iCloud 云盘，并在「文件」App 中能看到 iCloud 云盘。")
+                tipRow("目标应用至少打开过一次", "先打开并登录，进入首页后再完全退出。")
+                tipRow("系统版本不要太高", "支持 iOS 26.0 至 iOS 27.3 左右；系统更新后若无法开启，需要等待后续适配。")
             }
         }
         .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("兼容性")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func tipRow(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -508,24 +482,21 @@ struct CompatibilityView: View {
 struct InstallGuideView: View {
     var body: some View {
         List {
-            Section("侧载安装（免费签名 / SideStore / LiveContainer）") {
+            Section("安装步骤") {
                 guideRow("1", "用 SideStore、LiveContainer 或证书工具对 IPA 重新签名后安装。")
-                guideRow("2", "本工具 v\(UpdateVersion.current())（build \(UpdateVersion.currentBuild())）默认不含 App Groups；重签时保持 Entitlements 留空即可，不要额外注入 App Groups，否则可能出现启动即白屏/黑屏退出。")
-                guideRow("3", "此方式只走 hotd0g 主力通道，worse_query 不可用。")
-            }
-            Section("带 App Group 的签名（付费开发者证书）") {
-                guideRow("1", "在 App ID 开启 App Groups 并注册一个 group，把它写进签名 entitlements。")
-                guideRow("2", "系统不高于 iOS 27.3 beta 1 时，worse_query 可用于回退或在「利用链」中手动降级。")
-                guideRow("3", "若系统已更新到更高版本，worse_query 被修补，保持 hotd0g 即可。")
+                guideRow("2", "默认保持原 Bundle ID（com.vct.glassforslabs）；使用共享证书导致无法访问时，把 Bundle ID 改成证书对应的包名重新安装。")
+                guideRow("3", "不要添加额外权限，保持默认留空。")
+                guideRow("4", "仅支持 iPhone 和 iOS 26.0 及以上系统，当前版本 v\(UpdateVersion.current())。")
             }
             Section("使用提示") {
-                guideRow("1", "开启某个应用前，请先在多任务界面上滑完全退出该应用。")
-                guideRow("2", "首次修改前会自动备份原始配置；关闭开关即可尝试还原。")
-                guideRow("3", "状态显示未连接 / 日志出现 no carrier：先到 设置 → Apple 账户 → iCloud → iCloud 云盘 开启它，再彻底退出本 App 重新打开。")
-                guideRow("4", "遇到失败或白屏，进入「关于 → 导出失败日志」，把导出的文本文件发给开发者。")
+                guideRow("1", "开启某个应用前，先从多任务界面完全退出它。")
+                guideRow("2", "首次修改会自动备份，关闭开关即可还原。")
+                guideRow("3", "打不开或一直转圈：确认已开启 iCloud 云盘并打开一次「文件」App，稍等几秒后重启本工具或手机再试。")
+                guideRow("4", "遇到问题请到 关于 → 导出错误报告，把文件发给作者。")
             }
         }
         .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("安装指南")
         .navigationBarTitleDisplayMode(.inline)
     }

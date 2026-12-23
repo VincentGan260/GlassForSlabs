@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 模块定义
 
 enum ModuleKind: String, Hashable {
-    case qq, wechat, wecom, x, jd, weibo, taobao, bili, dp, xhs, tiktok
+    case qq, wechat, wecom, x, jd, weibo, taobao, bili, dp, xhs, tiktok, facebook, instagram, youtube
 }
 
 enum ModuleAction {
@@ -181,7 +181,7 @@ struct AppModule: Identifiable, Hashable {
             id: "xhs", kind: .xhs, title: "小红书",
             subtitle: "全局版 / 直板优化版",
             tag: "让浏览多一点轻盈",
-            detail: "同时写入 representation JSON 与 MMKV v3：打开已识别的玻璃开关，并把家族通用前缀（iPhone / iPad / iPod）、当前具体机型名（如 iPhone 17 Pro）与设备标识写入折叠机型数组 ios_device_foldable_arr——9.59.1 里全局玻璃与原生底栏玻璃都要求 XYDevice.isFoldable 为真。全局版打开全部开关，直板优化版关闭笔记 / 搜索 / 视频等 Duo 布局开关。写入前会核验小红书最近运行版本与配置稳定性，写入后保持配置文件可读写；建议开启前打开飞行模式或断网，写入后先断网启动小红书确认玻璃出现，再恢复网络。",
+            detail: "同时写入 representation JSON 与 MMKV v3：打开已识别的玻璃开关，并把家族通用前缀（iPhone / iPad / iPod）、当前具体机型名（如 iPhone 17 Pro）与设备标识写入折叠机型数组 ios_device_foldable_arr——9.59.1 里全局玻璃与原生底栏玻璃都要求 XYDevice.isFoldable 为真。全局版打开全部开关，直板优化版关闭笔记 / 搜索 / 视频等 Duo 布局开关。写入前会核验小红书最近运行版本与配置稳定性，写入后保持配置文件可读写；仅支持 iOS 27.1 及以上系统。建议开启前打开飞行模式或断网，写入后先断网启动小红书确认玻璃出现，再恢复网络；效果可能比较容易掉（被小红书写回），失效后重新开启一次即可。",
             symbol: "book.fill",
             colors: [Color(red: 1.00, green: 0.24, blue: 0.32), Color(red: 0.85, green: 0.08, blue: 0.20)],
             notes: ["配置 JSON：Documents/XYStorageCoreRoot/Infra/storage.infra.configCenter/Files/storage.infra.configCenter.representation",
@@ -189,26 +189,67 @@ struct AppModule: Identifiable, Hashable {
                     "折叠判定键：ios_device_foldable_arr（写入家族通用前缀如 iPhone、具体机型名如 iPhone 17 Pro 以及设备标识；representation JSON 写原生字符串数组，MMKV 写 NSKeyedArchiver 归档）+ ios_device_foldable_use_once = true（默认 true，进程内只算一次）",
                     "写入前核验最近运行版本（NowVersionHasLaunchedOnce / com.xycanvas.lastAppLaunchVersion 与安装版本一致）、JSON 与 MMKV 一致性、CRC 与序列号，并确认配置在写入前没有变化；失败自动回滚。",
                     "不锁定配置文件（锁定会导致小红书无法读写 MMKV、玻璃失效）。",
+                    "仅支持 iOS 27.1 及以上系统；效果可能比较容易掉（可能被小红书写回或覆盖），失效后重新开启一次即可。",
                     "建议开启前先打开飞行模式或断开网络：写入后先断网启动小红书确认玻璃出现，再恢复网络，避免联机同步把配置覆盖回去；小红书升级后请先打开一次新版并完全退出再写入。",
                     "配置键与机型映射已按 9.59.1 / 9591806 二进制复核（88 项 identifierTransform）；请先完全退出小红书再写入，再重新打开。"]
         ),
         AppModule(
             id: "tiktok", kind: .tiktok, title: "TikTok",
-            subtitle: "仅只读检查 · 当前不写入",
-            tag: "等待下一次适配",
-            detail: "按 TikTok 48.2.0（com.zhiliaoapp.musically）MusicallyCore 二进制中 TTKTabBarLiquidGlassConfig / TUXLiquidGlass 读取的设置键进行只读检查。当前版本暂不写入 TikTok 配置、不复制样本，也不会改动任何目标文件；如需清理旧版本留下的备份，可执行还原。",
+            subtitle: "底栏与启动快照 · 归档事务写入",
+            tag: "让短视频底栏轻盈悬浮",
+            detail: "按 TikTok 48.3.0（com.zhiliaoapp.musically）的 TTKTabBarLiquidGlassConfig 实现写入：在同一个 SQLite 事务内同步 Library/AWEStorage/UnifyStorage.sqlite 的 Libra groupData、abtest 启动快照与 settings 三条记录中的 ttk_tabbar_liquid_glass_enabled 和 ttk_tabbar_non_fullscreen_liquid_glass_enabled，并同步 Documents/infra-filestorage/ab_chunk/regular 下的 chunk 与 __metadata。归档支持 bplist00 与 ttzip 01 + Zstandard 两种封装，只改目标布尔键并保留其他实验与共享对象；首次操作保存基线，失败自动回滚。",
             symbol: "music.note",
             colors: [Color(red: 0.16, green: 0.94, blue: 0.88), Color(red: 0.98, green: 0.15, blue: 0.32)],
-            notes: ["包名：com.zhiliaoapp.musically（TikTok 国际版 48.2.0）",
-                    "底栏主开关：ttk_tabbar_liquid_glass_enabled（TTKTabBarLiquidGlassConfig.liquidGlassABEnabled）",
-                    "配套底栏键：ttk_tabbar_non_fullscreen_liquid_glass_enabled、ttk_tabbar_fold_screen_liquid_glass_enabled",
-                    "全开相关键：tux_liquid_glass_enabled 及 feed / inbox / story / studio 等界面玻璃键",
-                    "启动 TikTok 后回到本页点“检查当前状态”，会在内存中扫描并定位配置位置，不生成样本文件。",
-                    "当前版本仅只读检查，不写入任何文件。"]
+            notes: ["包名：com.zhiliaoapp.musically（TikTok 国际版）",
+                    "数据库：Library/AWEStorage/UnifyStorage.sqlite（UNIFYTABLE 的 groupData、persistDataKey 与 settings 三条记录；零登记索引时保留 chunk 与元数据不变）",
+                    "实验键：ttk_tabbar_liquid_glass_enabled、ttk_tabbar_non_fullscreen_liquid_glass_enabled",
+                    "辅助缓存：Documents/infra-filestorage/ab_chunk/regular/com.aweme.TTKLibraCommonManager.groupData.chunk 与 __metadata",
+                    "只在同一个事务内同步三条数据库记录与有效辅助文件；基线保存在本 App Documents/Backups/TikTok/<容器 UUID>/，写后回读校验，失败自动回滚。",
+                    "请先从后台完全退出 TikTok 再操作，完成后重新打开；写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"]
+        ),
+        AppModule(
+            id: "facebook", kind: .facebook, title: "Facebook",
+            subtitle: "共享配置 · 系统原生玻璃底栏",
+            tag: "开启系统原生玻璃底栏",
+            detail: "按 Facebook 591.0.0 实现：自动识别 group.com.facebook.Facebook 共享 AppGroup 容器，校验 adminMc 参数映射后，只合并 mobileconfig/mc_overrides.json 中组 80843 的参数 0（enable_floating_tab_bar_infra）与 139（use_native_tab_bar），开启写 true、关闭写 false；恢复时只还原首次操作前的这两项覆盖，保留其他灰度和同组其他参数的当前值。带 Home 键设备仍受 Facebook 自身设备判断限制。",
+            symbol: "person.2.fill",
+            colors: [Color(red: 0.10, green: 0.45, blue: 0.98), Color(red: 0.03, green: 0.30, blue: 0.82)],
+            notes: ["包名：com.facebook.Facebook（591.0.0）",
+                    "目标文件：共享容器 mobileconfig/mc_overrides.json",
+                    "实验组：80843:fbios_navigation_floating_tab_bar，参数 0、139",
+                    "首次修改前保存本地覆盖基线到 Documents/Backups/Facebook/OriginalOverrides/，每次操作另存历史备份。",
+                    "作用于当前安装的全部账号；请先完全退出 Facebook 再操作，完成后重新打开。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"]
+        ),
+        AppModule(
+            id: "instagram", kind: .instagram, title: "Instagram",
+            subtitle: "按账号开启 · 系统原生 / 自制样式",
+            tag: "为每个账号开启玻璃悬浮底栏",
+            detail: "按 Instagram 459.1.0 实现：自动识别 group.com.burbn.instagram 共享 AppGroup 容器与 Documents/mobileconfig 下的数字账号配置，读取账号当前 mctable 与参数映射后，只合并 mc_overrides.json 中组 98398:ig_ios_igds_lucent_m1 的参数 1（tab_bar_style）：2 = 系统原生样式（默认），1 = Instagram 自制样式，0 = 关闭。每个账号单独设置，本地覆盖优先于服务端缓存；恢复时只还原该账号首次操作前的底栏覆盖，保留其他灰度的新值。",
+            symbol: "camera.fill",
+            colors: [Color(red: 0.86, green: 0.24, blue: 0.52), Color(red: 0.55, green: 0.16, blue: 0.72)],
+            notes: ["包名：com.burbn.instagram（459.1.0）",
+                    "目标文件：共享容器 Documents/mobileconfig/<账号>.data/mc_overrides.json",
+                    "样式参数：98398:ig_ios_igds_lucent_m1 的参数 1（tab_bar_style），2 = 系统原生 / 1 = Instagram 自制 / 0 = 关闭",
+                    "按账号生效；首次操作前保存该账号基线到 Documents/Backups/Instagram/OriginalOverrides/，每次操作另存历史备份。",
+                    "默认使用系统原生样式 2，也可在详情页选择 Instagram 样式 1；请先完全退出 Instagram 再操作。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"]
+        ),
+        AppModule(
+            id: "youtube", kind: .youtube, title: "YouTube",
+            subtitle: "冷配置实验标志 · 播放器控制栏玻璃",
+            tag: "让播放器控制栏通透起来",
+            detail: "按 YouTube 21.51.1 实现：自动定位 Library/Application Support/com.youtube.AppScoped.BlobStore，解析 [coldConfigGroup]data 的 NSKeyedArchiver 归档与内部 YTColdConfig protobuf，只替换 experimentFlags 中的两个实验标志——enableLiquidGlassEffect（0x2ba0165，bool）写为 true、liquidGlassEffectStyle（0x2ba0166，int64）写为 2（clear 风格）。其余实验与缓存字段原样保留，不修改 hash 文件，也不冻结文件。该效果作用于 YTFrostedGlassView 等毛玻璃组件（播放器控制栏、迷你播放器、广告 CTA 等）；首页底部导航使用自绘 UIBlurEffect，不在本次修改范围。首次开启前保存原始标志与归档备份，写入后回读校验，失败自动回滚。",
+            symbol: "play.rectangle.fill",
+            colors: [Color(red: 1.00, green: 0.12, blue: 0.12), Color(red: 0.78, green: 0.02, blue: 0.04)],
+            notes: ["包名：com.google.ios.youtube（21.51.1）",
+                    "目标文件：Library/Application Support/com.youtube.AppScoped.BlobStore/[coldConfigGroup]data（NSKeyedArchiver 归档的 ColdConfig protobuf）",
+                    "实验标志：enableLiquidGlassEffect = 0x2ba0165（bool）；liquidGlassEffectStyle = 0x2ba0166（int64，2 = clear；1 = regular 在本机未观察到变化）",
+                    "生效范围：播放器控制栏、迷你播放器、广告 CTA 等毛玻璃组件；首页底部导航为自绘 UIBlurEffect，不会改变。",
+                    "首次开启前保存原始标志与归档到 Documents/Backups/YouTube/；写入后回读校验，失败自动回滚。",
+                    "请先完全退出 YouTube 再操作，完成后重新打开；若未生效，请先确认已安装并启动过一次当前版本 YouTube。"]
         ),
     ]
 
-    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、企业微信、QQ、小红书、淘宝、TikTok、微博、京东，以及按 X 12.52 反汇编结果适配的 X。
+    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、企业微信、QQ、小红书、淘宝、TikTok、微博、京东、X、Facebook、Instagram、YouTube。
     static let all: [AppModule] = allModules
 }
 
@@ -230,6 +271,8 @@ final class AppState: ObservableObject {
     @Published var logs: [String: String] = [:]
     @Published var running: Set<String> = []
     @Published var enabledStates: [String: Bool] = [:]
+    /// 最近一次检查返回的模块信息（Instagram 账号列表等使用）。
+    @Published var moduleInfo: [String: [String: Any]] = [:]
     @Published var showStartupNotice: Bool = !UserDefaults.standard.bool(forKey: "ZBStartupNoticeAcknowledged")
     @Published var showWhatsNew: Bool = false
 
@@ -299,13 +342,13 @@ final class AppState: ObservableObject {
 
     func isRunning(_ module: AppModule) -> Bool { running.contains(module.id) }
 
-    func run(_ module: AppModule, action: ModuleAction, option: Int = 0, completion: ((Bool) -> Void)? = nil) {
+    func run(_ module: AppModule, action: ModuleAction, option: Int = 0, account: String? = nil, completion: ((Bool) -> Void)? = nil) {
         guard !running.contains(module.id) else { completion?(false); return }
         running.insert(module.id)
         DispatchQueue.global(qos: .userInitiated).async {
             // 统一分发：各 App 模块已在 IoSBosed/ISBBuiltinModules 自注册，这里按 moduleID 调度，
             // 取代原先按 module.kind 展开的大 switch。变体（小红书/TikTok 的 option）走 ctx.variant。
-            let ctx = ISBContext(forModuleID: module.id, bundleID: module.bundleID, variant: option)
+            let ctx = ISBContext(forModuleID: module.id, bundleID: module.bundleID, variant: option, account: account)
             let result = ISBModuleRegistry.perform(action.isbAction, moduleID: module.id, context: ctx)
             let outcome = OperationOutcome(ok: result.ok, message: result.message, date: Date())
             let logText = result.log
@@ -319,6 +362,7 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async {
                 self.outcomes[module.id] = outcome
                 self.logs[module.id] = logText
+                self.moduleInfo[module.id] = result.info as? [String: Any] ?? [:]
                 if let enabledInfo, result.ok {
                     self.enabledStates[module.id] = enabledInfo
                     UserDefaults.standard.set(enabledInfo, forKey: "ZBEnabled_\(module.id)")
@@ -331,10 +375,10 @@ final class AppState: ObservableObject {
     }
 
     /// 开关：打开 → 开启液态玻璃；关闭 → 恢复旧版（优先还原原始备份，无备份时退回关闭灰度写入）。
-    func setToggle(_ module: AppModule, on: Bool, option: Int, completion: @escaping (Bool) -> Void) {
+    func setToggle(_ module: AppModule, on: Bool, option: Int, account: String? = nil, completion: @escaping (Bool) -> Void) {
         guard !running.contains(module.id) else { completion(false); return }
         if on {
-            run(module, action: .enable, option: option) { [weak self] ok in
+            run(module, action: .enable, option: option, account: account) { [weak self] ok in
                 if ok {
                     self?.enabledStates[module.id] = true
                     UserDefaults.standard.set(true, forKey: "ZBEnabled_\(module.id)")
@@ -343,7 +387,7 @@ final class AppState: ObservableObject {
             }
             return
         }
-        run(module, action: .restore, option: option) { [weak self] ok in
+        run(module, action: .restore, option: option, account: account) { [weak self] ok in
             guard let self else { completion(ok); return }
             if ok {
                 self.enabledStates[module.id] = on
@@ -353,7 +397,7 @@ final class AppState: ObservableObject {
             }
             let canDisable = ISBModuleRegistry.supportsDisable(module.id)
             if canDisable {
-                self.run(module, action: .disable, option: option) { [weak self] ok2 in
+                self.run(module, action: .disable, option: option, account: account) { [weak self] ok2 in
                     if ok2 {
                         self?.enabledStates[module.id] = on
                         UserDefaults.standard.set(on, forKey: "ZBEnabled_\(module.id)")

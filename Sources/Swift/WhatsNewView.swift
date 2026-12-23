@@ -13,18 +13,27 @@ struct WhatsNewView: View {
         let detail: String
     }
 
-    /// 本版本新增内容（v2.1.1，下次发版时同步更新）。
+    /// 本版本新增内容（v2.2，下次发版时同步更新）。
     /// 顺序：新增应用 → 问题修复 → 新增功能。
     private let features: [Feature] = [
-        Feature(id: "xhs", icon: "book.fill",
-                title: "小红书稳定性加强",
-                detail: "写入前核验最近运行版本与配置是否仍在变化，折叠机型数组补充具体机型名；详情页新增断网提示与开启前确认，降低被服务端写回的概率。"),
-        Feature(id: "fix", icon: "wrench.and.screwdriver",
-                title: "问题修复",
-                detail: "修复自查页「签名身份」误报：SideStore / LCSign 重签后不再显示异常，也无需修改 Bundle ID；诊断报告补充签名身份信息。"),
-        Feature(id: "sandbox", icon: "bolt.horizontal",
-                title: "沙盒检测优化",
-                detail: "VoiceShortcuts 握手失败或连接中断时立即返回并短暂复用失败结果，无可用逃逸通道时跳过耗时扫描，减少界面长时间转圈。")
+        Feature(id: "tiktok", icon: "music.note",
+                title: "TikTok 恢复写入",
+                detail: "支持 TikTok 48.3.0，同步底栏配置与启动快照，检查、开启和还原都可以使用。"),
+        Feature(id: "facebook", icon: "person.2.fill",
+                title: "新增 Facebook",
+                detail: "开启系统原生玻璃底栏，作用于当前安装的全部账号。"),
+        Feature(id: "instagram", icon: "camera.fill",
+                title: "新增 Instagram",
+                detail: "按账号设置玻璃底栏，可选系统原生样式或 Instagram 样式。"),
+        Feature(id: "youtube", icon: "play.rectangle.fill",
+                title: "新增 YouTube",
+                detail: "开启播放器控制栏、迷你播放器等毛玻璃效果；首页底部导航暂不支持。"),
+        Feature(id: "faq", icon: "checklist",
+                title: "问题自查更好懂",
+                detail: "去掉专业术语，直接告诉你每一步怎么做；共享证书无法访问时会提示把 Bundle ID 改成证书对应的包名。"),
+        Feature(id: "report", icon: "doc.text",
+                title: "错误报告更完整",
+                detail: "自查页只保留关键步骤，详细检测结果和操作日志统一写进导出的错误报告。")
     ]
 
     var body: some View {

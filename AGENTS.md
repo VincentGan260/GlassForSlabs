@@ -3,7 +3,7 @@
 > 本文档写给后续接手本项目的 AI / 开发者。它记录项目结构、构建方式、模块契约、数据落盘位置、
 > 真机部署经验和已知技术债。**当前功能已由用户确认可用；除明确要求外，不要为了“整洁”顺手重构模块行为。**
 >
-> - 对应代码版本：v2.1.1（build 22），Bundle ID：`com.vct.glassforslabs`
+> - 对应代码版本：v2.2（build 25），Bundle ID：`com.vct.glassforslabs`
 > - 最低系统：iOS 26.0（arm64，仅 iPhone）
 > - 许可证：GPL-3.0-or-later
 > - 代码规模：Sources 约 1.3 万行（SwiftUI + Objective-C）
@@ -18,7 +18,7 @@
 2. 改写目标 App 本地配置（plist / JSON / MMKV / NSKeyedArchiver / 自定义二进制）；
 3. 启用目标 App 自身已有的液态玻璃界面样式。
 
-包含 12 个模块入口（11 个 `ModuleKind`，B 站拆成国内/国际两个）：
+代码包含 15 个模块入口（14 个 `ModuleKind`，B 站拆成国内/国际两个），当前界面显示全部 15 个：
 
 | moduleID | App | Bundle ID |
 | --- | --- | --- |
@@ -33,7 +33,10 @@
 | `biliIntl` | bilibili（国际版） | `com.bilibili.inter` |
 | `dp` | 大众点评 | `com.dianping.dpscope` |
 | `xhs` | 小红书 | `com.xingin.discover` |
-| `tiktok` | TikTok（当前仅只读检查，不写入） | `com.zhiliaoapp.musically` |
+| `tiktok` | TikTok | `com.zhiliaoapp.musically` |
+| `facebook` | Facebook | `com.facebook.Facebook` |
+| `instagram` | Instagram | `com.burbn.instagram` |
+| `youtube` | YouTube | `com.google.ios.youtube` |
 
 按用户要求，拼多多、美团未纳入（`ZBStores.h` 有注明）。
 
@@ -41,7 +44,7 @@
 
 - 操作前必须**完全退出目标 App**，否则旧配置可能被写回。
 - 备份默认保存在**本 App 容器**的 `Documents/Backups/`；卸载本工具、换签名或换 Bundle ID 会导致容器内备份丢失。可在「关于 → 备份与恢复」开启 iCloud 云盘镜像（需用户手动开启，默认关闭）或导出 `.zbbackup` 备份包；镜像会把备份复制到 `iCloud 云盘/直板也要玻璃备份/Backups`，首次连上云端时若本地为空会自动回填。
-- 重签安装时：保持原 Bundle ID、保持官方 IPA 结构；v2.1 起默认 entitlements 为空（不含 App Groups），重签时保持留空即可。
+- 重签安装时：默认保持原 Bundle ID `com.vct.glassforslabs`、保持官方 IPA 结构；v2.1 起默认 entitlements 为空（不含 App Groups），重签时保持留空即可。若使用共享证书导致 hotd0g 无法使用（检测未连接/失败），可改为证书对应的 Bundle ID 重新签名安装；改 Bundle ID 会更换 App 容器，旧备份不可见。
 - 开启后很多模块会冻结目标文件或缓存以防目标 App 写回；关闭/还原时解冻。
 
 ---
@@ -67,20 +70,20 @@ zsh scripts/build.sh
 `build.sh` 的 5 个阶段：
 
 1. 编译 `Sources/ObjC/*.m` 与 `Sources/ObjC/IoSBosed/*.m` 到 `build/obj/`（每次先 `rm -f build/obj/*.o` 防止陈旧目标文件被链接）；参数含
-   `-fobjc-arc -fmodules -O2`，并关闭 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`。
+   `-fobjc-arc -fmodules -O2`，并关闭 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`。另单独编译 `Sources/ObjC/Vendor/Zstd/zstd.c`（facebook/zstd 1.5.7，BSD）为 `build/obj/zstd.o`，供 TikTok ttzip 归档编解码使用。
 2. 用 `swiftc` 编译 `Sources/Swift/*.swift`（`-parse-as-library -O -import-objc-header Sources/ZhiBanGlass-Bridging-Header.h`，`build/swiftobj` 每次清空）。
-3. 链接生成 `build/Payload/ZhiBanGlass.app/ZhiBanGlass`，链接 UIKit / SwiftUI / Foundation / Security / FileProvider / CoreGraphics / Combine / `-lz` / `-lobjc`。
+3. 链接生成 `build/Payload/ZhiBanGlass.app/ZhiBanGlass`，链接 UIKit / SwiftUI / Foundation / Security / FileProvider / CoreGraphics / Combine / `-lz` / `-lsqlite3` / `-lobjc`。
 4. 组装 app：`Resources/Info.plist`、`OpenSourceNotice.txt`、`LICENSE`、`AppLogo.png`；把 `Resources/AppIcons/*.png` 复制为 `ModuleIcon_<文件名>.png`；用 `actool` 编译 `Resources/AppIcon.icon`（要求生成 `Assets.car`）；复制 XHS profile、`AnimationManifest.json`、`NativeIconManifest.json`、`TabbarAnimation/`；合并图标信息到 Info.plist。
 5. ad-hoc 签名：默认用空的 `Resources/ZhiBanGlass.entitlements`（不含 App Groups；可用 `ZB_ENTITLEMENTS=/path/to/plist` 覆盖），然后打包。
 
-产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.1.1.ipa`，约 7.5 MB；已删除 8.5 MB 的 TikTok AB 二进制资源）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
+产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.2.ipa`，约 7.8 MB）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
 
 ### 版本号
 
 手动改 `Resources/Info.plist`：
 
-- `CFBundleShortVersionString`：当前 `2.1.1`
-- `CFBundleVersion`：当前 `22`
+- `CFBundleShortVersionString`：当前 `2.2`
+- `CFBundleVersion`：当前 `25`
 
 升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
 
@@ -131,10 +134,10 @@ GlassForSlabs/
     │   ├── ZhiBanGlassApp.swift        # @main，注入 AppState
     │   ├── Models.swift                # ModuleKind、ModuleAction、AppModule.all、AppState（统一分发/批量/偏好/调试参数）
     │   ├── RootView.swift              # 首页列表、批量选择模式、启动免责声明页、新功能卡片弹窗宿主
-    │   ├── ModuleDetailView.swift      # 模块详情：开关、检查、模式选择、日志、TikTok 禁用提示
+    │   ├── ModuleDetailView.swift      # 模块详情：开关、检查、模式/账号选择、日志
     │   ├── AboutView.swift             # 关于页（软件信息卡片 + GitHub 仓库链接 + 检查更新）、利用链切换、沙盒 Token 页、沙盒设置页、备份与恢复入口
-    │   ├── FAQView.swift               # 常见问题/自查/兼容性/安装指南等长文案与检测 UI（555 行）
-    │   ├── Diagnostics.swift           # 日志落盘、诊断报告导出（8 个章节）
+    │   ├── FAQView.swift               # 常见问题与自查（简洁步骤、Bundle ID 按证书选择提示、错误报告入口，436 行）
+    │   ├── Diagnostics.swift           # 日志落盘、错误报告导出（8 个章节）
     │   ├── BackupStore.swift           # 备份镜像/导出导入/启动回填逻辑（v2.1 新增）
     │   ├── BackupView.swift            # 备份与恢复页面（v2.1 新增）
     │   ├── UpdateChecker.swift         # GitHub Release 检查更新、版本比较、IPA 下载器（v2.1 build 21 新增）
@@ -155,11 +158,13 @@ GlassForSlabs/
         ├── WBABStore.h/.m              # 微博 WBAB2 实验表（WBDuoGlass 上游，737 行）
         ├── ZBQQStore.m / ZBWeChatStore.m / ZBWeComStore.m / ZBXStore.m / ZBJDStore.m
         ├── ZBWeiboStore.m / ZBTaobaoStore.m / ZBBiliStore.m / ZBDPStore.m
-        ├── ZBXHSStore.m / ZBTikTokStore.m
-        └── ZBWeComStore.m、ZBXHSStore.m 与 ZBTikTokStore.m 为最近改动较大的模块
+        ├── ZBXHSStore.m / ZBTikTokStore.m / TikTokCodec.h/.m
+        ├── ZBFacebookStore.m / ZBInstagramStore.m / ZBYouTubeStore.m
+        ├── Vendor/Zstd/                 # facebook/zstd 1.5.7 单文件静态库（BSD，含 LICENSE）
+        └── ZBTikTokStore.m、ZBFacebookStore.m、ZBInstagramStore.m、ZBYouTubeStore.m 为 v2.2 新增/改动较大的模块
 ```
 
-文件规模（当前）：`Hotd0gShim.m` 1349、`WCLabExptEngine.m` 1142、`ZBXHSStore.m` 796、`WBABStore.m` 737、`ZBJDStore.m` 608、`ZBQQStore.m` 547、`ZBBackend.m` 556、`FAQView.swift` 555、`ZBTikTokStore.m` 485、`ZBWeComStore.m` 444、`ZBXStore.m` 443、`ZBTaobaoStore.m` 410、`BackupStore.swift` 366、`AboutView.swift` 369、`BackupView.swift` 224。
+文件规模（当前）：`Hotd0gShim.m` 1349、`WCLabExptEngine.m` 1142、`ZBTikTokStore.m` 1125、`ZBInstagramStore.m` 1008、`ZBYouTubeStore.m` 854、`ZBXHSStore.m` 796、`ZBFacebookStore.m` 785、`WBABStore.m` 737、`ZBJDStore.m` 608、`ZBBackend.m` 556、`ZBQQStore.m` 547、`AboutView.swift` 510、`ZBWeComStore.m` 444、`ZBXStore.m` 443、`FAQView.swift` 436、`ZBTaobaoStore.m` 410、`TikTokCodec.m` 371、`BackupStore.swift` 366、`BackupView.swift` 224。
 
 ---
 
@@ -169,8 +174,8 @@ GlassForSlabs/
 
 ```
 SwiftUI（RootView / ModuleDetailView）
-  └─ AppState.run(module, action, option)            // Models.swift，主线程只做状态；实际任务在 global queue
-       ├─ ISBContext(forModuleID:bundleID:variant:)
+  └─ AppState.run(module, action, option, account)   // Models.swift，主线程只做状态；实际任务在 global queue
+       ├─ ISBContext(forModuleID:bundleID:variant:account:)
        ├─ ISBModuleRegistry.perform(action.isbAction, moduleID: module.id, context: ctx)
        │    └─ ISBBuiltinModules(+load 注册的 handler)
        │         └─ ZB*Store 类方法（统一传 NSMutableString *log）
@@ -179,7 +184,7 @@ SwiftUI（RootView / ModuleDetailView）
        │              └─ 读写目标 App 配置、备份、冻结/解冻
        └─ 返回 ISBResult（= ZBResult：ok / message / log / info["enabled"]）
             └─ DiagnosticsCenter.record(...) → Documents/Logs/last_<id>.log，失败追加 zb_failures.log
-            └─ 主线程更新 outcomes/logs/enabledStates，并写 UserDefaults "ZBEnabled_<id>"
+            └─ 主线程更新 outcomes/logs/moduleInfo/enabledStates，并写 UserDefaults "ZBEnabled_<id>"
 ```
 
 **Swift 侧不按 `ModuleKind` 写 switch 分发**，新增模块只需在 ObjC 注册表登记，Swift 通过 `moduleID` 字符串统一调度。`ModuleAction.isbAction` 映射：inspect / enable / disable / restore → `ISBAction` 同值。
@@ -189,8 +194,8 @@ SwiftUI（RootView / ModuleDetailView）
 | 动作 | 语义 |
 | --- | --- |
 | `inspect` | 只读检查当前状态，`ZBResult.info["enabled"]` 表示是否已开启（约定，影响 UI 开关回显与 `ZBEnabled_<id>` 写入） |
-| `enable` | 写入开启配置；有变体的模块使用 `ctx.variant`（小红书、TikTok） |
-| `disable` | 「关闭但不还原备份」；仅 `supportsDisable:YES` 的模块可用（目前注册为 YES：qq/wechat/x/jd/weibo/taobao/wecom/xhs；bili/biliIntl/dp/tiktok 为 NO） |
+| `enable` | 写入开启配置；有变体的模块使用 `ctx.variant`（小红书模式、Instagram 样式），账号模块使用 `ctx.account`（Instagram） |
+| `disable` | 「关闭但不还原备份」；仅 `supportsDisable:YES` 的模块可用（目前注册为 YES：qq/wechat/x/jd/weibo/taobao/wecom/xhs/tiktok/facebook/instagram/youtube；bili/biliIntl/dp 为 NO） |
 | `restore` | 还原到首次操作前保存的原始状态；找不到备份时各 store 自行兜底或报错 |
 
 关闭开关时的逻辑（`AppState.setToggle`）：先执行 `.restore`；失败后若 `ISBModuleRegistry.supportsDisable(moduleID)` 为真，再执行 `.disable`。
@@ -199,7 +204,8 @@ SwiftUI（RootView / ModuleDetailView）
 
 - `moduleID`：对应 `AppModule.id`
 - `bundleID`：固定包名模块（bili/biliIntl）由 `AppModule.bundleID` 传入，其余为 nil，store 自行定位
-- `variant`：xhs 0=全局版 / 1=直板优化版；tiktok 已改为只读检查、无变体（enable 仍被注册表拒绝）。批量操作中 `batchOption` 对 xhs 取 1，其余 0。
+- `variant`：xhs 0=全局版 / 1=直板优化版；instagram 0=系统原生样式 2 / 1=Instagram 样式 1；其余模块无变体。批量操作中 `batchOption` 对 xhs 取 1，其余 0。
+- `account`：Instagram 选中的数字账号；其余模块为 nil。
 - `log`：日志缓冲（`NSMutableString`）
 - `backupDir` 与 `containerPath` 为懒求值属性；**目前各 store 没有使用 `ctx.backupDir` / `ctx.containerPath`**（见技术债：`backupDir` 会生成小写 `Backups/wecom`，与实际的 `Backups/WeCom` 不一致，不要误用）。
 
@@ -219,7 +225,8 @@ SwiftUI（RootView / ModuleDetailView）
   - bili/biliIntl：要求 `ctx.bundleID` 非空，inspect / enable / disable=restore / restore；
   - dp：disable 与 restore 都走 `restoreLog:`；
   - xhs：enable 走 `applyMode:ctx.variant`，disable 走 `disableLog:`（无备份时兜底关闭），restore 走 `restoreLog:`；
-  - tiktok：enable 被直接拒绝（“TikTok 液态玻璃暂不生效，本次未写入任何文件”），inspect 走只读扫描（不写任何文件），disable/restore 走 `restoreLog:`；
+  - tiktok：标准四连，enable/disable 走 `setEnabled:`，restore 走 `restoreLog:`；
+  - facebook：标准四连；instagram：按 `ctx.variant` 选样式（0→2，1→1），按 `ctx.account` 指定账号；youtube：标准四连；
   - wecom：标准四连，但关闭时 Swift 先走 restore，无备份才 disable 追加 1。
 
 ### 4.4 ZBBackend 与文件/权限原语
@@ -321,15 +328,30 @@ SwiftUI（RootView / ModuleDetailView）
   - `applyMode:` 的机型数组合并 JSON 与 MMKV 已有条目，并追加家族前缀、profile 映射的具体机型名 `matchName` 与设备标识；`disableLog:` 仍按 `matchName` 前缀移除命中项。
 - 备份：`Documents/Backups/XHS/state.plist`（绑定容器，容器变化时旧基线归档为 `state-stale-*`）；`disableLog:` 为无备份时的兜底关闭（写关闭值并移除当前机型折叠匹配项）。
 - 防回写：早期实现曾对 representation JSON、MMKV 与 `.crc` 调用 `ZBSetFrozen` 锁定（`UF_IMMUTABLE` + 去写位），但小红书启动时需要以 `O_RDWR` 打开并 mmap MMKV；文件不可写会导致加载失败、玻璃效果反而消失（写入校验通过但界面不生效）。当前实现已移除重新锁定：`applyMode:`、`restoreLog:`、`disableLog:` 与 `inspectWithLog:` 都会解除旧版本遗留锁，写后保持三份文件可读写；启动时 `AppState.init` 无条件调用 `ZBXHSStore.unlockLegacyLocks`（仅用 `fastContainerForBundle` 快速通道，不触发 inode 扫描）自动解除旧锁。
-- 使用侧提示：界面文案已要求开启前打开飞行模式/断网，写入后先断网启动小红书确认效果再恢复网络（Red Glass 原文要求），避免小红书联网同步覆盖本地配置；联网后是否仍会被服务端写回仍需真机长期观察。
+- 使用侧提示：界面文案已要求开启前打开飞行模式/断网，写入后先断网启动小红书确认效果再恢复网络（Red Glass 原文要求），避免小红书联网同步覆盖本地配置；并已告知用户**仅支持 iOS 27.1 及以上系统**、**效果可能比较容易掉（被小红书写回/覆盖），失效后重新开启即可**；联网后是否仍会被服务端写回仍需真机长期观察。
 - 机型识别与写入：`XHSDeviceIdentifier` 用 `sysctl hw.machine`（真机返回 `iPhone18,1`），不再用返回主板代号（`V53AP`）的 `hw.model`。`deviceModelNames` 用于映射 `matchName`（如 `iPhone 17 Pro`），用于写入、本地语义校验与关闭时移除命中项；同时保留家族通用前缀以覆盖未映射机型。`XHSCommitConfig` 语义校验仍同时支持开启（期望生效）与关闭（期望不生效）。
 - 已知问题：profile/配置键仍按小红书 9.59.1 写死。
 
-### tiktok（`ZBTikTokStore.m`，485 行）
-- **当前只读占位**：`ISBBuiltinModules.m` 中 enable 直接拒绝并返回失败（不写任何文件）；详情页开关被禁用，模式选择器已移除，只保留“检查当前状态”与提示。
-- `inspectWithLog:` 只读扫描（`scanContainer:log:`）：在内存中解析 plist/JSON 并收集含 `liquid_glass` / `ttk_tabbar_` 的键，写入操作日志；**不写目标文件，不写 `Documents/TTProbe`，不复制样本/tree/report**（2.9 已删除探针、`applyMode:`、写入辅助与 `Resources/TikTokAB/*.bin`）。
-- `restoreLog:` 保留，用于清理/还原旧版本留下的 TikTok 原始备份（`Documents/Backups/TikTok`：AWEStorage 行、Libra chunk、manifest 文件）。不再提供开启写入。
-- 版本假设按 TikTok 48.2.0 准备，后续适配时再重新接入写入。
+### tiktok（`ZBTikTokStore.m`，1125 行；`TikTokCodec.h/.m`）
+- **v2.2 恢复写入**（移植自 GlassAssistant 2.0.0 / 2.1.0）：在同一个 SQLite `BEGIN IMMEDIATE` 事务内同步 `Library/AWEStorage/UnifyStorage.sqlite` 的 `Libra groupData`、`abtest 启动快照`（`persistDataKey`）与 `aweme.snssdk.com.v1.settings` 三条记录中的 `ttk_tabbar_liquid_glass_enabled`、`ttk_tabbar_non_fullscreen_liquid_glass_enabled`，并同步 `Documents/infra-filestorage/ab_chunk/regular` 下的 chunk 与 `__metadata`。
+- 归档兼容 `bplist00` 与 `ttzip 01 + Zstandard` 两种封装（`TikTokCodec` + 内置 zstd 1.5.7 单文件库）；只改目标布尔键并保留其他实验与共享对象。
+- 零登记索引（`__metadata` 登记长度为 0 且 keys 为空）按 `.cleared` 处理，保持 chunk / `__metadata` 原样，不要求 groupPlaceholder；检查同时比较 startup/settings/groupData 的 `main` 与 `nonFullscreen`。
+- 备份：`Documents/Backups/TikTok/<容器 UUID>/`（含 `settingsBlob` 基线；旧备份缺该字段时自动补建）；兼容旧版遗留 `Backups/TikTok/*.orig` 清理。写入前核对、写后回读校验、失败回滚覆盖 settings。
+- 48.3.0 真机（iPhone 17 Pro / iOS 27.3.1）已验证检查→开启→退出重开生效→关闭→还原；旧探针代码与 `Resources/TikTokAB/*.bin` 已在 2.1 删除，`AppState.init` 启动时仍会清理旧 `Documents/TTProbe` 残留。
+
+### facebook（`ZBFacebookStore.m`，785 行）
+- 移植自 GlassAssistant 2.0.0 / 2.1.0（`FacebookGlassStore` / `FacebookOverrides`）；自动识别 `group.com.facebook.Facebook` 共享 AppGroup 容器与 adminMc 映射，只合并 `mobileconfig/mc_overrides.json` 中组 `80843:fbios_navigation_floating_tab_bar` 的参数 0（`enable_floating_tab_bar_infra`）与 139（`use_native_tab_bar`），开启写 true、关闭写 false。
+- 备份：`Documents/Backups/Facebook/OriginalOverrides/`（首次基线）+ `History/`（每次操作）；写前并发校验、写后回读回滚。带 Home 键设备仍受 Facebook 自身设备判断限制。
+
+### instagram（`ZBInstagramStore.m`，976 行）
+- 移植自 GlassAssistant 2.0.0 / 2.1.0（`InstagramGlassStore` / `InstagramConfiguration` / `InstagramOverrides`）；识别 `group.com.burbn.instagram` 共享容器与 `Documents/mobileconfig/<账号>.data/mc_overrides.json`，按账号合并组 `98398:ig_ios_igds_lucent_m1` 的参数 1（`tab_bar_style`）：2=系统原生（默认，variant 0）、1=Instagram 自制（variant 1）、0=关闭。
+- 配置校验按新版 Instagram 做了泛化：`params_map.txt` 表头的 schema 哈希与分组数动态读取，按实验号 `1805e`（98398）定位唯一的 `.,,8,<hex 参数序号>` 行；配置表 identity 与表头 schema 比对，参数表长度不再写死 7567，参数序号从映射行解析（旧版 459.1.0 同样兼容）。
+- 恢复只还原该账号首次操作前的底栏覆盖，保留其他灰度新值。备份：`Documents/Backups/Instagram/OriginalOverrides/`（按账号）+ `History/`。
+
+### youtube（`ZBYouTubeStore.m`，854 行）
+- 按 YouTube 21.51.1 实现：定位 `Library/Application Support/com.youtube.AppScoped.BlobStore/[coldConfigGroup]data`（NSKeyedArchiver 归档的 YTColdConfig protobuf），仅替换 `experimentFlags` 字段中的 `enableLiquidGlassEffect`（0x2ba0165，写 true）与 `liquidGlassEffectStyle`（0x2ba0166，写 2=clear）；其余字段与 hash 文件不动、不冻结。
+- 生效范围：YTFrostedGlassView 等毛玻璃组件（播放器控制栏、迷你播放器、广告 CTA 等）；首页底栏 `YTPivotBarView` 为自绘 `UIBlurEffect`，不读取这两个标志，本次不生效（底栏逆向结论见会话记录，后续适配再继续）。
+- 备份：`Documents/Backups/YouTube/state.plist` + `original_data.archive`；写入后回读校验、失败回滚。
 
 ---
 
@@ -348,7 +370,10 @@ SwiftUI（RootView / ModuleDetailView）
 | `Backups/Taobao/manifest.plist` | 淘宝 | 完整备份 |
 | `Backups/DP/Halo_backup_original.bplist` + `backup_meta.plist` | 大众点评 | 目标文件路径元数据 |
 | `Backups/XHS/state.plist` | 小红书 | 绑定容器，归档 stale |
-| `Backups/TikTok` | TikTok | 仅旧版本遗留备份，可用于 restore 清理 |
+| `Backups/TikTok/<容器 UUID>/` | TikTok | v2.2 基线（含 settingsBlob）；另兼容旧版遗留 `manifest.plist` / `*.orig` |
+| `Backups/Facebook/OriginalOverrides/` + `History/` | Facebook | 首次基线按账号/文件保存，每次操作另存历史 |
+| `Backups/Instagram/OriginalOverrides/` + `History/` | Instagram | 按账号保存底栏覆盖基线与历史 |
+| `Backups/YouTube/state.plist` + `original_data.archive` | YouTube | 首次操作基线 |
 | 目标 App 内 `Library/Preferences/dd_core_data.glassbackup.plist` | B 站 | 存在目标 App 容器而非本 App |
 
 注意：`ISBContext.backupDir` 会生成小写 `Backups/<moduleID>`（如 `Backups/wecom`），与实际 `WeCom` 不一致；新增代码请继续使用各 store 现有的 `ZBBackupDir(@"…")` 常量，不要混用。
@@ -410,9 +435,9 @@ SwiftUI（RootView / ModuleDetailView）
 
 ### 9.1 正确性 / 安全 / 并发（优先关注）
 
-1. **TikTok 只读占位（已清理探针/死代码）**
-   - 已删除 `probeWithContainer:…saveCopy:`、`Documents/TTProbe` 样本/tree/report 复制、`applyMode:` 及全部写入辅助与 `Resources/TikTokAB/*.bin`；`inspectWithLog:` 只在内存中扫描并写操作日志，不写任何文件。`AppState.init` 启动时会清理旧版本遗留的 `Documents/TTProbe` 目录。
-   - enable 仍被 `ISBBuiltinModules.m` 直接拒绝，`supportsDisable:NO`，只有 restore 可用；后续重新适配写入时需补齐 AB/Libra 写入与 UI 模式选择器。
+1. **TikTok 恢复写入（48.3.0 已验证）与新增模块**
+   - v2.2 已由只读占位恢复为完整写入（SQLite 三记录事务 + chunk/元数据同步 + settings 缓存同步），48.3.0 真机检查→开启→关闭→还原已由用户确认通过；旧探针与 `Resources/TikTokAB/*.bin` 仍保持删除，`AppState.init` 启动时仍清理旧 `Documents/TTProbe`。
+   - Facebook / Instagram / YouTube 写入模型移植自 GlassAssistant 2.0.0 / 2.1.0；YouTube 仅影响播放器控制栏等毛玻璃组件，首页底栏因自绘 UIBlurEffect 暂不生效。
    - 备份持久化依赖 hotd0g 对 iCloud 云盘的写权限（`ZBCloudDriveGrant`），尚未真机实测；失败时页面会显示原因，导出/导入备份包不依赖该权限。
 2. **小红书防回写 / 机型识别（已加强，仍需真机长期验证）**
    - 早期版本的锁定（`ZBSetFrozen`）会阻塞小红书以 `O_RDWR` 打开 MMKV，导致配置加载失败、开启后反而不生效；当前已改为写入后保持可读写，并在启动/检查/写入前解除旧版本锁定。
@@ -448,18 +473,18 @@ SwiftUI（RootView / ModuleDetailView）
 ### 9.3 文案 / 版本 / 调试残留
 
 12. **版本号和文案硬编码**
-    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.1.1（build 22）。
-    - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.2.0、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
+    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.2（build 25）。v2.2 起 FAQ 自查页改为面向普通用户的简短步骤，突出「Bundle ID 按证书选择」提示（共享证书导致无法访问时改成证书对应的包名），详细诊断只写入导出的错误报告。
+    - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.3.0、Facebook 591.0.0、Instagram 459.1.0、YouTube 21.51.1、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
 13. **调试入口残留**：`AppState.init` 的 `-zb-selftest`、`-zb-off` 启动参数仍在正式构建中（`Models.swift:236-258`）。历史上还曾有 `ZB_WECOM_TEST`、`runCommand:`、`ZBFeishuStore`，已在 2.7 删除；扫描时 `build/obj` 里出现过陈旧 `ExptInsert.o`，现已在 `build.sh` 中通过 `rm -f "$BUILD"/obj/*.o` 修复（当前 build/obj 仅剩 25 个正常 .o）。
 14. **构建脚本抑制警告**：`scripts/build.sh:26` 使用 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`，会掩盖格式串/ARC/废弃 API 问题；`Hotd0gShim.m` 大量使用 KVC（`valueForKey:@"scope"` 等）与 `performSelector:`，属于私有/脆弱用法，系统更新可能失效。
-15. **大文件与硬编码**：`Hotd0gShim.m`（1349 行）、`WCLabExptEngine.m`（1142 行）、`ZBXHSStore.m`（796 行）、`WBABStore.m`（737 行）、`ZBJDStore.m`（608 行）、`FAQView.swift`（555 行）、`ZBTikTokStore.m`（485 行）、`BackupStore.swift`（366 行）是主要复杂度集中区；`ZBStores.h` 里还有“拼多多/美团不纳入”的注释约束。
-16. **TikTok UI 已同步**：详情页已移除“全开/仅底栏”选择器，提示改为只读检查；后续重新启用写入时需同步恢复模式选择器与文案。
+15. **大文件与硬编码**：`Hotd0gShim.m`（1349 行）、`WCLabExptEngine.m`（1142 行）、`ZBTikTokStore.m`（1125 行）、`ZBInstagramStore.m`（1008 行）、`ZBYouTubeStore.m`（854 行）、`ZBXHSStore.m`（796 行）、`ZBFacebookStore.m`（785 行）、`WBABStore.m`（737 行）、`ZBJDStore.m`（608 行）、`AboutView.swift`（510 行）是主要复杂度集中区；`ZBStores.h` 里还有“拼多多/美团不纳入”的注释约束。
+16. **v2.2 模块 UI**：TikTok 已恢复开关与写入（无变体选择器）；Instagram 详情页含账号与样式选择器；Facebook、YouTube 为标准开关（YouTube 图标使用其应用包自带主图标 `logo_youtube_2024_q4_color60x60@2x.png`）；所有 `List` / `ScrollView` 页面统一使用 `.scrollEdgeEffectStyle(.soft, for: .vertical)`；自查页（`FAQView.swift`）已简化为“Bundle ID 选择提醒 + 本机自查 + 安装/使用步骤 + 短处理建议 + 导出错误报告”。
 
 ### 9.4 工程 / 交付状态
 
 17. **没有自动化测试**：只有 CI 头文件语法检查 + 构建；验证依赖真机手工操作。改 store 写入逻辑时务必保留“备份 + 回读校验 + 失败回滚”模式。
 18. **构建脚本特性**：输出到仓库上一级目录；`actool` 依赖 `Resources/AppIcon.icon` 且断言 `Assets.car` 非空；`Resources/AppIcons/*.png` 缺失时图标回退 SF Symbol。
-19. **工作区状态**（截至 v2.1.1 / build 22）：此前的未跟踪/未提交改动已随 v2.1.1 一并提交。接手时仍先 `git status`，不要丢弃任何未提交改动；除非用户要求，不要擅自 commit/push。
+19. **工作区状态**（截至 v2.2 / build 25）：v2.2 改动（TikTok 写入恢复、Facebook/Instagram/YouTube 模块、问题自查文案简化、Bundle ID 共享证书提示、软边缘样式统一、小红书系统要求提示、版本与文档更新）在发布时一并提交。接手时仍先 `git status`，不要丢弃任何未提交改动；除非用户要求，不要擅自 commit/push。
 
 ---
 
@@ -467,12 +492,12 @@ SwiftUI（RootView / ModuleDetailView）
 
 - **ad-hoc 包不能直接装真机**：`xcrun devicectl device install app` 会报 `invalid signature`（错误 3002），本机开发者证书也可能失效/撤销；不要在这上面反复尝试。
 - **实际安装路径**：用 SideStore（或 LiveContainer/证书工具）重签安装。用户本机使用 SideStore；重签时：
-  - 保持 Bundle ID `com.vct.glassforslabs` 不变；
+  - 默认保持 Bundle ID `com.vct.glassforslabs`；若使用共享证书导致 hotd0g 不可用，可改为证书对应的 Bundle ID（改包名会更换容器、旧备份不可见）；
   - 不要注入插件；
   - 当前版本 IPA 默认不含任何 entitlements；重签时保持 Entitlements 留空即可，不要额外添加 App Groups（旧版 IPA 需手动清空），否则易白屏/黑屏/闪退；
   - 保留当前 App 容器中的 `Documents/Backups` 才能还原；卸载或换签名前先还原，或到「关于 → 备份与恢复」开启 iCloud 云盘镜像 / 导出 .zbbackup 备份包。
 - **向真机传 IPA（devicectl copy）的坑**：
-  - 单文件必须写完整目标路径，如 `--destination 'Documents/直板也要玻璃_2.1.1.ipa'`；
+  - 单文件必须写完整目标路径，如 `--destination 'Documents/直板也要玻璃_2.2.ipa'`；
   - **绝不能写 `--destination 'Documents/'`**：会覆盖目标 App 的 Documents 目录为文件（历史上发生过，导致原容器日志和微信备份丢失）；
   - 目录投送需要本地非空目录，destination 用 `Documents`（空目录投送会报 error 7000）。
 - 真机测试前重启目标 App 并完全退出；按模块提供的自查步骤（iCloud 云盘、VoiceShortcuts、文件 App 本地存储）检查 `关于` 页状态。
@@ -484,7 +509,7 @@ SwiftUI（RootView / ModuleDetailView）
 
 | 现象 | 优先检查 |
 | --- | --- |
-| 启动白屏 / 黑屏 / 立刻退出 | 使用 v2.1 默认无 App Groups 的 IPA；旧版重签是否清空 App Groups Entitlements；是否保持原 Bundle ID；系统是否 iOS 26+ |
+| 启动白屏 / 黑屏 / 立刻退出 | 使用 v2.1 默认无 App Groups 的 IPA；旧版重签是否清空 App Groups Entitlements；系统是否 iOS 26+；使用共享证书无法访问时是否已改为证书对应的 Bundle ID（默认包名 `com.vct.glassforslabs`） |
 | 状态未连接；日志 `no carrier` / `no carrier bookmark` | iCloud 云盘是否开启、文件 App 是否能看到 iCloud 云盘；两条 hotd0g 路由依赖它 |
 | 日志 VoiceShortcuts 超时（8 秒） | `getVoiceShortcuts` / `resolveBookmarkData`；稍后重试或重启；检查 VoiceShortcuts 服务 |
 | `fid` 路由失败 | 「文件」App 的“我的 iPhone”本地存储是否可用（只影响 Containers 之外路径，多数模块不受影响） |
@@ -514,5 +539,5 @@ SwiftUI（RootView / ModuleDetailView）
 ## 13. 许可与上游致谢
 
 - 本项目整体按 GNU GPL v3 或更高版本发布（见 `LICENSE`）。
-- 上游/参考实现：WCLab（微信实验缓存）、WCDuoGlass、WBDuoGlass（微博 WBAB2）、RedGlassSwitch、Bilibili-GlassHelper、DP-GlassHelper、hotd0g（Simon Münch，GPL-3.0-or-later）、worse_query（Taj C，GPL-3.0-or-later）。
+- 上游/参考实现：WCLab（微信实验缓存）、WCDuoGlass、GlassAssistant（玻璃助手 2.0.0 / 2.1.0，TikTok / Facebook / Instagram 写入模型与编解码）、WBDuoGlass（微博 WBAB2）、RedGlassSwitch、Bilibili-GlassHelper、DP-GlassHelper、hotd0g（Simon Münch，GPL-3.0-or-later）、worse_query（Taj C，GPL-3.0-or-later）；另内置 facebook/zstd 1.5.7（BSD，许可证见 `Sources/ObjC/Vendor/Zstd/LICENSE`）。
 - 各上游组件保留原有许可声明；应用名、图标、动画资源归各自权利人所有，详见 `Resources/OpenSourceNotice.txt` 与 `SourcesView.swift`。

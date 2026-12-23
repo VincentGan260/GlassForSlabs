@@ -38,7 +38,7 @@ enum UpdateVersion {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
     }
 
-    /// 当前版本 + 构建号（如 "2.1.1#22"），用作「已展示新功能卡片」的键，同版本重打 build 也会再弹一次。
+    /// 当前版本 + 构建号（如 "2.2#25"），用作「已展示新功能卡片」的键，同版本重打 build 也会再弹一次。
     static func currentStamp() -> String {
         "\(current())#\(currentBuild())"
     }

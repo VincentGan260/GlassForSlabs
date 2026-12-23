@@ -25,7 +25,7 @@ struct DiagnosticSnapshot {
 
 // MARK: - 诊断中心
 
-/// 负责失败日志持久化与故障诊断报告导出（任何步骤失败都能被记录并导出）。
+/// 负责失败日志持久化与错误报告导出（任何步骤失败都能被记录并导出）。
 enum DiagnosticsCenter {
     private static let fm = FileManager.default
 
@@ -146,10 +146,10 @@ enum DiagnosticsCenter {
 
     // MARK: 导出
 
-    /// 生成诊断报告文本文件；耗时操作，请勿在主线程调用。
+    /// 生成错误报告文本文件；耗时操作，请勿在主线程调用。
     static func writeReport(snapshot: DiagnosticSnapshot) -> URL? {
         let text = buildReport(snapshot: snapshot)
-        let name = "直板也要玻璃_诊断_\(fileStampFormatter.string(from: Date())).txt"
+        let name = "直板也要玻璃_错误报告_\(fileStampFormatter.string(from: Date())).txt"
         let url = fm.temporaryDirectory.appendingPathComponent(name)
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
@@ -169,7 +169,7 @@ enum DiagnosticsCenter {
         let preferWQ = UserDefaults.standard.bool(forKey: "ZBPreferWorseQuery")
 
         var out = ""
-        out += "直板也要玻璃 · 故障诊断报告\n"
+        out += "直板也要玻璃 · 错误报告\n"
         out += "生成时间: \(formatted(Date()))\n"
         out += "App: \(version) (\(build))  Bundle: \(bundleID)\n"
         out += "系统: \(device.systemName) \(device.systemVersion)  (\(ProcessInfo.processInfo.operatingSystemVersionString))\n"
@@ -303,9 +303,9 @@ enum DiagnosticsCenter {
     }
 }
 
-// MARK: - 导出失败日志按钮
+// MARK: - 导出错误报告按钮
 
-/// 「关于」「沙盒设置」「常见问题」共用的诊断导出按钮。
+/// 「关于」「沙盒设置」「常见问题」共用的错误报告导出按钮。
 struct ExportLogRow: View {
     @EnvironmentObject private var state: AppState
     @State private var exporting = false
@@ -316,7 +316,7 @@ struct ExportLogRow: View {
         Button {
             exportLogs()
         } label: {
-            Label(exporting ? "正在整理日志…" : "导出失败日志", systemImage: "square.and.arrow.up")
+            Label(exporting ? "正在整理报告…" : "导出错误报告", systemImage: "square.and.arrow.up")
         }
         .disabled(exporting)
         .sheet(item: $shareItem) { item in
@@ -341,7 +341,7 @@ struct ExportLogRow: View {
             if let url {
                 shareItem = ShareItem(url: url)
             } else {
-                exportError = "无法生成诊断报告文件，请检查设备存储空间后重试。"
+                exportError = "无法生成错误报告文件，请检查设备存储空间后重试。"
             }
         }
     }

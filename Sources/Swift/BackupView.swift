@@ -102,6 +102,7 @@ struct BackupView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .navigationTitle("备份与恢复")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

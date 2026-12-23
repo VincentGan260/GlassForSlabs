@@ -35,6 +35,14 @@ for f in Sources/ObjC/*.m Sources/ObjC/IoSBosed/*.m; do
     -c "$f" -o "$BUILD/obj/$b.o"
 done
 
+# Zstandard 单文件库（TikTok ttzip 归档编解码使用，facebook/zstd 1.5.7，BSD）
+if [ -f Sources/ObjC/Vendor/Zstd/zstd.c ]; then
+  xcrun --sdk iphoneos clang -arch arm64 $MINVER -isysroot "$SDK" -O2 \
+    -I "$ROOT/Sources/ObjC/Vendor/Zstd" \
+    -Wno-deprecated-declarations -Wno-format \
+    -c "Sources/ObjC/Vendor/Zstd/zstd.c" -o "$BUILD/obj/zstd.o"
+fi
+
 echo "== 2/5 编译 SwiftUI =="
 (cd "$BUILD/swiftobj" && rm -f ./*.o && xcrun swiftc -sdk "$SDK" -target "$TARGET" -parse-as-library -O \
   -I "$ROOT/Sources/ObjC" -I "$ROOT/Sources/ObjC/IoSBosed" -import-objc-header "$ROOT/Sources/ZhiBanGlass-Bridging-Header.h" \
@@ -48,7 +56,7 @@ xcrun --sdk iphoneos clang -arch arm64 $MINVER -isysroot "$SDK" -o "$APP/$APPNAM
   "$BUILD"/obj/*.o "$BUILD"/swiftobj/*.o \
   -L "$SDK/usr/lib/swift" -Wl,-rpath,/usr/lib/swift \
   -framework UIKit -framework SwiftUI -framework Foundation -framework Security \
-  -framework FileProvider -framework CoreGraphics -framework Combine -lz -lobjc -Wl,-ObjC
+  -framework FileProvider -framework CoreGraphics -framework Combine -lz -lsqlite3 -lobjc -Wl,-ObjC
 
 echo "== 4/5 组装应用包 =="
 cp Resources/Info.plist "$APP/Info.plist"
