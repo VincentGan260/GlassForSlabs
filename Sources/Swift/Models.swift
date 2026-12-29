@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 模块定义
 
 enum ModuleKind: String, Hashable {
-    case qq, wechat, wecom, x, jd, weibo, taobao, bili, dp, xhs, tiktok, facebook, instagram, youtube
+    case qq, wechat, wecom, x, jd, weibo, taobao, bili, dp, xhs, tiktok, facebook, messenger, instagram, youtube, tencentvideo, spotify
 }
 
 enum ModuleAction {
@@ -87,15 +87,17 @@ struct AppModule: Identifiable, Hashable {
         ),
         AppModule(
             id: "x", kind: .x, title: "X",
-            subtitle: "12.52 灰度 override · 启动重算门控",
+            subtitle: "12.53 七项灰度 · 官方高光入口",
             tag: "让时间线多一点通透",
-            detail: "按 X 12.52 的 TFSFeatureSwitches 读取链，改写 app.featureswitches.4.<accountID> 归档中的 overrideConfig.values.ios_liquid_glass_redesign_enabled = true（另写 dummy_test1 校验标记）。12.52 在启动与切换账号时由 T1LiquidGlassGateInstaller 读取该 feature switch 并重算 XAppearance 内存门控，overrideConfig 优先级高于服务端 config 与内嵌默认值；仅开启主开关，不启用 quick composer、post zoom 等子开关。偏好键 T1LiquidGlassRedesignPersistedGate 仅兼容旧版，12.52 不再读取。",
+            detail: "按 X 12.53（Build 29）实现：按账号改写 Documents/com.twitter.TFSFeatureSwitches.config 中 app.featureswitches.4.<accountID> 归档的 overrideConfig.values，开启时写入七项液态玻璃布尔灰度（主开关 ios_liquid_glass_redesign_enabled、quick composer、post zoom、coverage scroll steps、jetfuel，以及官方高光入口条件 ios_liquid_glass_tab_bar_no_highlights_enabled 与 ios_liquid_glass_tab_bar_highlights_setting_enabled）和原兼容字符串 dummy_test1。当前登录账号同步 Library/Preferences/com.atebits.Tweetie2.plist 的 T1LiquidGlassRedesignPersistedGate 与 LiquidGlassTabBarHighlightsEnabled：官方高光入口默认开放，Highlight selected tab 默认关闭，可在 X「设置和隐私 → 外观」中开启，补齐配置时保留用户已记录的高光选择。关闭与恢复按字段还原，保留其他配置的后续变化。",
             symbol: "xmark",
             colors: [Color(red: 0.16, green: 0.17, blue: 0.20), Color(red: 0.02, green: 0.02, blue: 0.03)],
-            notes: ["数据位置：Documents/com.twitter.TFSFeatureSwitches.config",
-                    "归档 overrideConfig 键：ios_liquid_glass_redesign_enabled（最高优先级）、dummy_test1 校验标记",
-                    "12.52 启动/切号时实时读取开关并只写内存门控；偏好文件 Library/Preferences/com.atebits.Tweetie2.plist 的 T1LiquidGlassRedesignPersistedGate 仅兼容 12.51 及更早版本",
-                    "每个 X 账号独立判断，操作前请先完全退出 X，写入后重新打开生效。"]
+            notes: ["包名：com.atebits.Tweetie2（X 12.53 Build 29）",
+                    "账号归档：Documents/com.twitter.TFSFeatureSwitches.config/app.featureswitches.4.<accountID>（NSKeyedArchiver）",
+                    "七项灰度：ios_liquid_glass_redesign_enabled（主开关）、ios_liquid_glass_redesign_quick_composer_enabled、ios_liquid_glass_post_zoom_enabled、ios_liquid_glass_coverage_scroll_steps_enabled、ios_jetfuel_liquid_glass_enabled、ios_liquid_glass_tab_bar_no_highlights_enabled、ios_liquid_glass_tab_bar_highlights_setting_enabled；兼容字符串 dummy_test1",
+                    "当前登录账号偏好：Library/Preferences/com.atebits.Tweetie2.plist 的 T1LiquidGlassRedesignPersistedGate 与 LiquidGlassTabBarHighlightsEnabled（官方高光入口开放、高光本身默认关闭）",
+                    "备份：本 App Documents/Backups/X/OriginalSettings/ 按字段保存首次基线，每次操作另存 History；写后回读校验，失败自动回滚。",
+                    "每个 X 账号独立设置；为其他账号预设后，切换到该账号需回本页补齐本地设置。操作前请先完全退出 X，写入后重新打开生效。"]
         ),
         AppModule(
             id: "jd", kind: .jd, title: "京东",
@@ -197,10 +199,10 @@ struct AppModule: Identifiable, Hashable {
             id: "tiktok", kind: .tiktok, title: "TikTok",
             subtitle: "底栏与启动快照 · 归档事务写入",
             tag: "让短视频底栏轻盈悬浮",
-            detail: "按 TikTok 48.3.0（com.zhiliaoapp.musically）的 TTKTabBarLiquidGlassConfig 实现写入：在同一个 SQLite 事务内同步 Library/AWEStorage/UnifyStorage.sqlite 的 Libra groupData、abtest 启动快照与 settings 三条记录中的 ttk_tabbar_liquid_glass_enabled 和 ttk_tabbar_non_fullscreen_liquid_glass_enabled，并同步 Documents/infra-filestorage/ab_chunk/regular 下的 chunk 与 __metadata。归档支持 bplist00 与 ttzip 01 + Zstandard 两种封装，只改目标布尔键并保留其他实验与共享对象；首次操作保存基线，失败自动回滚。",
+            detail: "按 TikTok 48.3.0（com.zhiliaoapp.musically 全球版 / com.ss.iphone.ugc.Ame 亚太版）的 TTKTabBarLiquidGlassConfig 实现写入：在同一个 SQLite 事务内同步 Library/AWEStorage/UnifyStorage.sqlite 的 Libra groupData、abtest 启动快照与 settings 三条记录中的 ttk_tabbar_liquid_glass_enabled 和 ttk_tabbar_non_fullscreen_liquid_glass_enabled，并同步 Documents/infra-filestorage/ab_chunk/regular 下的 chunk 与 __metadata。归档支持 bplist00 与 ttzip 01 + Zstandard 两种封装，只改目标布尔键并保留其他实验与共享对象；首次操作保存基线，失败自动回滚。",
             symbol: "music.note",
             colors: [Color(red: 0.16, green: 0.94, blue: 0.88), Color(red: 0.98, green: 0.15, blue: 0.32)],
-            notes: ["包名：com.zhiliaoapp.musically（TikTok 国际版）",
+            notes: ["包名：com.zhiliaoapp.musically（全球版）/ com.ss.iphone.ugc.Ame（亚太版），自动识别已安装版本",
                     "数据库：Library/AWEStorage/UnifyStorage.sqlite（UNIFYTABLE 的 groupData、persistDataKey 与 settings 三条记录；零登记索引时保留 chunk 与元数据不变）",
                     "实验键：ttk_tabbar_liquid_glass_enabled、ttk_tabbar_non_fullscreen_liquid_glass_enabled",
                     "辅助缓存：Documents/infra-filestorage/ab_chunk/regular/com.aweme.TTKLibraCommonManager.groupData.chunk 与 __metadata",
@@ -219,6 +221,21 @@ struct AppModule: Identifiable, Hashable {
                     "实验组：80843:fbios_navigation_floating_tab_bar，参数 0、139",
                     "首次修改前保存本地覆盖基线到 Documents/Backups/Facebook/OriginalOverrides/，每次操作另存历史备份。",
                     "作用于当前安装的全部账号；请先完全退出 Facebook 再操作，完成后重新打开。写入模型移植自 GlassAssistant（GPL-3.0-or-later）。"]
+        ),
+        AppModule(
+            id: "messenger", kind: .messenger, title: "Messenger",
+            subtitle: "悬浮底栏 · 主表与覆盖双写",
+            tag: "开启 Messenger 悬浮底栏的系统视觉特效",
+            detail: "自动识别 group.com.facebook.Messenger 共享 AppGroup 容器，读取 mobileconfig 下 adminMc 参数映射（params_map_kMobileConfigAdminId.txt 与 v4 槽位映射），管理 102680:mios_liquid_glass 的 176: floating_tab_bar_interactions，以及 125966:m4ios_floating_tab_bar 的 0 enabled=true、1 hide_tab_titles=true、14 disable_rasterization=false、15 disable_visual_effect_view=false：让悬浮底栏改用视觉特效视图并允许实时渲染。启用时同时合并根目录与各 <账号>.data 目录的 mc_overrides.json，并按 v4 映射直接改写当前主表（<rev>.mctable flatbuffer）的对应 bool 槽位，冻结主表与 latest.idx 防止服务端同步覆盖；关闭/恢复时解冻并还原首次基线（保存完整主表与槽位原字节）。",
+            symbol: "bubble.left.and.bubble.right.fill",
+            colors: [Color(red: 0.03, green: 0.40, blue: 0.95), Color(red: 0.02, green: 0.20, blue: 0.62)],
+            notes: ["包名：com.facebook.Messenger",
+                    "目标文件：共享容器 mobileconfig/mc_overrides.json（根目录与 <账号>.data）及 v4 主表 <rev>.mctable",
+                    "实验组：102680:mios_liquid_glass（176: floating_tab_bar_interactions）；125966:m4ios_floating_tab_bar（0: enabled、1: hide_tab_titles、14: disable_rasterization、15: disable_visual_effect_view）",
+                    "参数映射：mobileconfig/<账号>.data/params_map_kMobileConfigAdminId.txt 与 params_map_v4_u*.txt",
+                    "写入后冻结主表与 latest.idx，避免服务端同步改回；关闭/恢复时解冻并还原基线。检查/操作会把映射与主表状态导出到本 App 的 Documents/MessengerDiag。",
+                    "首次修改前保存本地覆盖与主表基线到 Documents/Backups/Messenger/OriginalOverrides/，每次操作另存历史备份。",
+                    "作用于当前安装的全部账号；请先完全退出 Messenger 再操作，完成后重新打开。写入模型在 GlassAssistant（GPL-3.0-or-later）基础上扩展。"]
         ),
         AppModule(
             id: "instagram", kind: .instagram, title: "Instagram",
@@ -247,10 +264,38 @@ struct AppModule: Identifiable, Hashable {
                     "首次开启前保存原始标志与归档到 Documents/Backups/YouTube/；写入后回读校验，失败自动回滚。",
                     "请先完全退出 YouTube 再操作，完成后重新打开；若未生效，请先确认已安装并启动过一次当前版本 YouTube。"]
         ),
+        AppModule(
+            id: "tencentvideo", kind: .tencentvideo, title: "腾讯视频",
+            subtitle: "原生玻璃底栏 · 界面适配问题较多",
+            tag: "界面适配问题较多，请谨慎开启",
+            detail: "按腾讯视频 9.05.10 适配：让腾讯视频把本机识别为折叠屏 iPhone，以启用系统原生液态玻璃底栏（需要 iOS 26 及以上）。注意：界面适配存在较多问题，多个页面可能出现布局错乱或功能异常，请谨慎开启；开启前请完全退出腾讯视频，写入后重新打开才会生效，出现异常时关闭开关即可还原。",
+            symbol: "play.tv.fill",
+            colors: [Color(red: 0.12, green: 0.56, blue: 0.96), Color(red: 0.04, green: 0.34, blue: 0.86)],
+            notes: ["警告：界面适配存在较多问题，导航、首页、搜索、播放器等多个页面可能出现布局错乱或功能异常。",
+                    "需要 iOS 26 及以上；开启后必须完全退出并重新打开腾讯视频才会生效，仅按 9.05.10 适配。",
+                    "开启时会锁定偏好文件防止被写回，锁定期间腾讯视频其他设置可能无法保存；关闭/还原时自动解锁并恢复原始设置。"]
+        ),
+        AppModule(
+            id: "spotify", kind: .spotify, title: "Spotify",
+            subtitle: "RC 注入实验 · 底栏玻璃开关",
+            tag: "定位并实验开启远程配置底栏玻璃",
+            detail: "调研与实验模块：通过 hotd0g 访问 Spotify 9.2.10（com.spotify.client）的数据容器与 App Group 容器，递归列出文件并搜索 is_liquid_glass_tab_bar_enabled 等远程配置关键字，把命中文件样本、上下文与完整文件清单导出到本 App 的 Documents/SpotifyProbe/（report.txt、listing.tsv、samples/）。实验开启会先备份，再向 remote-config/auth 与 unauth 下 GranularConfiguration（protobuf）、PersistentCache/Users/<uid>/properties.bin、NSURLCache 中保存的 remote-config 响应体以及 com.spotify.client 偏好 plist 写入 ios-navigationui-tabbar-impl.is_liquid_glass_tab_bar_enabled=true；关闭开关按备份还原原文件。",
+            symbol: "waveform",
+            colors: [Color(red: 0.11, green: 0.73, blue: 0.33), Color(red: 0.05, green: 0.48, blue: 0.22)],
+            notes: ["目标：com.spotify.client（Spotify 9.2.10，build 921003040）",
+                    "读取方式：hotd0g（Data 容器 + group.com.spotify.client.* App Group 容器）；检查按钮为只读扫描",
+                    "注入位置：Library/Application Support/remote-config/auth 与 unauth（GranularConfiguration）、PersistentCache/Users/<uid>/properties.bin、NSURLCache 缓存响应，以及 Library/Preferences/com.spotify.client.plist",
+                    "实验开启：写入 ios-navigationui-tabbar-impl / is_liquid_glass_tab_bar_enabled = true；每处写入前保存原始文件并记录 SHA256，失败回读会回滚",
+                    "备份与导出：本 App Documents/SpotifyProbe/（report.txt、listing.tsv、samples/、rc_backup/manifest.plist 与 .bak）",
+                    "请先完全退出 Spotify 再操作，完成后重新打开验证；联网重新拉取 RC 可能覆盖本地注入。"]
+        ),
     ]
 
-    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、企业微信、QQ、小红书、淘宝、TikTok、微博、京东、X、Facebook、Instagram、YouTube。
-    static let all: [AppModule] = allModules
+    /// 界面暂不展示的模块：文件、注册与图标全部保留，后续恢复时从隐藏名单移除即可。
+    static let hiddenIDs: Set<String> = ["messenger", "spotify"]
+
+    /// 当前界面启用的模块：哔哩哔哩（国内版）、bilibili（国际版）、大众点评、微信、企业微信、QQ、小红书、淘宝、TikTok、微博、京东、X、Facebook、Instagram、YouTube、腾讯视频。
+    static let all: [AppModule] = allModules.filter { !hiddenIDs.contains($0.id) }
 }
 
 // MARK: - 结果与状态
@@ -305,6 +350,33 @@ final class AppState: ObservableObject {
             let module = AppModule.all[min(max(idx, 0), AppModule.all.count - 1)]
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.run(module, action: .inspect)
+            }
+        }
+        // 调试：Spotify 模块自动执行（供排障脚本免点击驱动）。
+        if let sp = AppModule.allModules.first(where: { $0.kind == .spotify }) {
+            if args.contains("-zb-spotify-probe") || args.contains("-zb-spotify-inject") || args.contains("-zb-spotify-restore") {
+                let action: ModuleAction = args.contains("-zb-spotify-inject") ? .enable
+                    : (args.contains("-zb-spotify-restore") ? .restore : .inspect)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    self?.run(sp, action: action) { ok in
+                        print("spotify-debug \(action.title) ok=\(ok)")
+                    }
+                }
+            }
+        }
+        // 调试：`-zb-on <模块序号>` 启动后自动开启该模块（供排障脚本免点击驱动）。
+        if let i = args.firstIndex(of: "-zb-on") {
+            let idx = (i + 1 < args.count) ? (Int(args[i + 1]) ?? 0) : 0
+            let module = AppModule.all[min(max(idx, 0), AppModule.all.count - 1)]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self else { return }
+                self.run(module, action: .enable) { [weak self] ok in
+                    print("selftest-on \(module.id) ok=\(ok)")
+                    if ok {
+                        self?.enabledStates[module.id] = true
+                        UserDefaults.standard.set(true, forKey: "ZBEnabled_\(module.id)")
+                    }
+                }
             }
         }
         if let i = args.firstIndex(of: "-zb-off") {

@@ -8,20 +8,39 @@ struct ModuleDetailView: View {
     @State private var isOn = false
     @State private var xhsMode = 1
     @State private var showXHSConfirm = false
-    @State private var igAccount = ""
+    @State private var selectedAccount = ""
 
     private var stateKey: String { "ZBEnabled_\(module.id)" }
     private var moduleInfo: [String: Any] { state.moduleInfo[module.id] ?? [:] }
-    private var igAccounts: [[String: Any]] { moduleInfo["accounts"] as? [[String: Any]] ?? [] }
-    private var effectiveIGAccount: String {
-        if !igAccount.isEmpty { return igAccount }
+    /// 支持按账号选择的模块（Instagram / X）。
+    private var supportsAccountSelection: Bool { module.kind == .instagram || module.kind == .x }
+    private var accounts: [[String: Any]] { moduleInfo["accounts"] as? [[String: Any]] ?? [] }
+    private var effectiveAccount: String {
+        if !selectedAccount.isEmpty { return selectedAccount }
         return moduleInfo["selectedAccount"] as? String ?? ""
     }
-    private var igAccountBinding: Binding<String> {
-        Binding(get: { effectiveIGAccount }, set: { newValue in
-            igAccount = newValue
+    private var currentAccount: [String: Any]? {
+        accounts.first { ($0["id"] as? String) == effectiveAccount }
+    }
+    private var accountBinding: Binding<String> {
+        Binding(get: { effectiveAccount }, set: { newValue in
+            selectedAccount = newValue
             state.run(module, action: .inspect, option: option, account: newValue)
         })
+    }
+    private var operationAccount: String? {
+        supportsAccountSelection ? effectiveAccount : nil
+    }
+    private var xAccountNeedsCompletion: Bool {
+        guard module.kind == .x, let account = currentAccount,
+              account["enabled"] as? Bool == true else { return false }
+        let configurationReady = account["configurationReady"] as? Bool ?? true
+        let localSettingsReady = account["localSettingsReady"] as? Bool ?? true
+        return !configurationReady || !localSettingsReady
+    }
+    private var xAccountNeedsConfiguration: Bool {
+        guard module.kind == .x else { return false }
+        return currentAccount?["configurationReady"] as? Bool == false
     }
 
     private var outcome: OperationOutcome? { state.outcomes[module.id] }
@@ -55,16 +74,32 @@ struct ModuleDetailView: View {
                         .font(.subheadline)
                 }
                 optionCard
-                Toggle("液态玻璃", isOn: Binding(
-                    get: { isOn },
-                    set: { newValue in setSwitch(newValue) }
-                ))
-                .disabled(running)
+                if module.kind == .spotify {
+                    Toggle("注入 RC 底栏开关（实验）", isOn: Binding(
+                        get: { isOn },
+                        set: { newValue in setSwitch(newValue) }
+                    ))
+                    .disabled(running)
+                } else {
+                    Toggle("液态玻璃", isOn: Binding(
+                        get: { isOn },
+                        set: { newValue in setSwitch(newValue) }
+                    ))
+                    .disabled(running)
+                }
+                if xAccountNeedsCompletion {
+                    Button {
+                        state.run(module, action: .enable, option: option, account: effectiveAccount)
+                    } label: {
+                        Label(xAccountNeedsConfiguration ? "补齐液态玻璃配置" : "同步启动设置", systemImage: "sparkles")
+                    }
+                    .disabled(running)
+                }
                 Button {
-                    state.run(module, action: .inspect, option: option,
-                              account: module.kind == .instagram ? effectiveIGAccount : nil)
+                    state.run(module, action: .inspect, option: option, account: operationAccount)
                 } label: {
-                    Label("检查当前状态", systemImage: "magnifyingglass")
+                    Label(module.kind == .spotify ? "抓取容器并搜索" : "检查当前状态",
+                          systemImage: module.kind == .spotify ? "doc.text.magnifyingglass" : "magnifyingglass")
                 }
                 .disabled(running)
             } footer: {
@@ -86,7 +121,9 @@ struct ModuleDetailView: View {
                     case .wechat: Text("开启后会锁定当前账号的缓存，还原时解锁。")
                     case .wecom: Text("关闭时追加关闭值，保留企业微信后来追加的配置条目；原始备份保存在本 App 内。")
                     case .jd: Text("开启后会锁定灰度配置文件。")
-                    case .x: Text("各账号单独设置，切换账号后请重新检查。")
+                    case .x:
+                        Text("每个账号单独设置；为其他账号预设后，切换到该账号，再回本页检查并补齐本地设置。")
+                        Text("官方高光入口已开放；Highlight selected tab 默认关闭，可在 X 的“设置和隐私 → 外观”中开启。")
                     case .tiktok:
                         Text("写入会同步更新 TikTok 的底栏配置、启动快照、settings 缓存与有效辅助缓存；请先从后台完全退出 TikTok，完成后重新打开。")
                     case .facebook:
@@ -94,8 +131,21 @@ struct ModuleDetailView: View {
                     case .instagram:
                         Text("每个账号单独设置，先在详情页选择账号，再选择样式并开启；默认系统原生样式 2。更改样式后需关闭再开启才会生效。")
                         Text("本地覆盖优先于服务端缓存；恢复只还原当前账号首次操作前的底栏覆盖。")
+                    case .messenger:
+                        Text("自动读取 Messenger 全部 adminMc 参数映射，在所有实验组（含 mios_liquid_glass、fds_ios_liquid_glass 等）中查找液态玻璃底栏开关并连同参数 176 一起写入；若当前版本映射不含相关开关则只调整交互。")
+                        Text("Messenger 的悬浮底栏本身为客户端自绘视图，外观仍由 Messenger 客户端决定。")
+                        Text("作用于当前安装的全部账号；请先完全退出 Messenger 再操作，完成后重新打开。")
                     case .youtube:
                         Text("仅影响播放器控制栏、迷你播放器等毛玻璃组件；首页底部导航为自绘底栏，不受该开关影响。")
+                    case .spotify:
+                        Text("「抓取容器并搜索」只读扫描 Spotify 容器，结果导出到本 App 的 Documents/SpotifyProbe/。")
+                        Text("「注入 RC 底栏开关」会先备份，再向 remote-config 的 GranularConfiguration、PersistentCache properties.bin、NSURLCache 缓存响应和偏好 plist 写入 ios-navigationui-tabbar-impl.is_liquid_glass_tab_bar_enabled=true；关闭时按备份还原原文件。")
+                        Text("请先完全退出 Spotify，操作完成后重新打开验证；若 Spotify 联网后重新拉取 RC 可能覆盖本地注入。")
+                    case .tencentvideo:
+                        Text("警告：界面适配存在较多问题，会把整机识别为折叠屏 iPhone，导航、首页、搜索、播放器等多个页面可能出现布局错乱或功能异常，请谨慎开启。")
+                            .foregroundStyle(.orange)
+                        Text("需要 iOS 26 及以上；开启前彻底退出腾讯视频，写入后重新打开才生效，出现异常时关闭开关即可还原。")
+                        Text("开启时会锁定偏好文件防止被写回，锁定期间腾讯视频其他设置可能无法保存；关闭/还原时自动解锁。")
                     default: EmptyView()
                     }
                 }
@@ -156,14 +206,13 @@ struct ModuleDetailView: View {
             if let newValue { isOn = newValue }
         }
         .onChange(of: (state.moduleInfo[module.id]?["selectedAccount"] as? String)) { _, newValue in
-            if module.kind == .instagram, let newValue, !newValue.isEmpty,
-               !igAccounts.contains(where: { ($0["id"] as? String) == igAccount }) {
-                igAccount = newValue
+            if supportsAccountSelection, let newValue, !newValue.isEmpty,
+               !accounts.contains(where: { ($0["id"] as? String) == selectedAccount }) {
+                selectedAccount = newValue
             }
         }
         .onChange(of: option) { _, _ in
-            state.run(module, action: .inspect, option: option,
-                      account: module.kind == .instagram ? effectiveIGAccount : nil)
+            state.run(module, action: .inspect, option: option, account: operationAccount)
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -184,18 +233,18 @@ struct ModuleDetailView: View {
             .pickerStyle(.menu)
             .disabled(running)
         }
-        if module.kind == .instagram {
-            if !igAccounts.isEmpty {
-                Picker("账号", selection: igAccountBinding) {
-                    ForEach(igAccounts.indices, id: \.self) { index in
-                        let id = igAccounts[index]["id"] as? String ?? ""
-                        let stateText = igAccounts[index]["stateText"] as? String ?? ""
-                        Text(id.isEmpty ? "未知账号" : "账号 \(id) · \(stateText)").tag(id)
-                    }
+        if supportsAccountSelection && !accounts.isEmpty {
+            Picker("账号", selection: accountBinding) {
+                ForEach(accounts.indices, id: \.self) { index in
+                    let id = accounts[index]["id"] as? String ?? ""
+                    let stateText = accounts[index]["stateText"] as? String ?? ""
+                    Text(id.isEmpty ? "未知账号" : "账号 \(id) · \(stateText)").tag(id)
                 }
-                .pickerStyle(.menu)
-                .disabled(running)
             }
+            .pickerStyle(.menu)
+            .disabled(running)
+        }
+        if module.kind == .instagram {
             Picker(isOn ? "下次开启样式" : "开启样式", selection: $option) {
                 Text("系统原生 · 样式 2（推荐）").tag(0)
                 Text("Instagram · 样式 1").tag(1)
@@ -218,7 +267,7 @@ struct ModuleDetailView: View {
         guard !running else { return }
         let selectedOption: Int
         if module.kind == .xhs && on { selectedOption = xhsMode } else { selectedOption = option }
-        let account = module.kind == .instagram ? effectiveIGAccount : nil
+        let account = operationAccount
         let prev = isOn
         isOn = on
         state.setToggle(module, on: on, option: selectedOption, account: account) { ok in

@@ -22,8 +22,8 @@ struct SourcesView: View {
                 creditRow(icon: "text.bubble.fill", title: "WBDuoGlass", by: "QQ1828848182 · GPL-3.0",
                           desc: "微博实验键（p_current_liquidGlass_tab_enable 等）与 AB 文件布局来自该作者仓库（提交 bf63d63），本工具微博模块复用其 WBABStore。",
                           url: "https://github.com/QQ1828848182/WBDuoGlass")
-                creditRow(icon: "sparkles.rectangle.stack.fill", title: "GlassAssistant（玻璃助手 2.0.0 / 2.1.0）", by: "ssdsl0126 · GPL-3.0-or-later（基于 WCDuoGlass）",
-                          desc: "TikTok 底栏事务写入、NSKeyedArchiver 与 bplist / ttzip（Zstandard）双封装编解码、零登记索引与 settings 缓存同步，以及 Facebook、Instagram 本地覆盖模块移植自 GlassAssistant 2.0.0 / 2.1.0；本工具的整体交互与信息架构也参考玻璃助手系列。",
+                creditRow(icon: "sparkles.rectangle.stack.fill", title: "GlassAssistant（玻璃助手 2.0.0 / 2.1.0 build 36）", by: "ssdsl0126 · GPL-3.0-or-later（基于 WCDuoGlass）",
+                          desc: "TikTok 底栏事务写入、NSKeyedArchiver 与 bplist / ttzip（Zstandard）双封装编解码、零登记索引与 settings 缓存同步，以及 Facebook、Messenger、Instagram 本地覆盖模块和 X 12.53 七项液态玻璃灰度与官方高光入口（高光默认关闭）移植自 GlassAssistant 2.0.0 / 2.1.0（build 36）；本工具的整体交互与信息架构也参考玻璃助手系列。",
                           url: "https://github.com/ssdsl0126/GlassAssistant")
                 creditRow(icon: "switch.2", title: "RedGlassSwitch 公开配置资料", by: "9.58 profile + 9.59.1 二进制复核",
                           desc: "小红书模块的配置键与 MMKV v3 存储格式来自 RedGlassSwitch 的 activation-profile / phone-profile；9.59.1（9591806）已复核：34 个布尔键全部存在，identifierTransform 机型映射 88 项（iPhone19,4 → iPhone Duo），并确认 XYLiquidGlass.enable 与 XYTabbarController.useLiquidGlass 都依赖 XYDevice.isFoldable。",

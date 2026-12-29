@@ -3,7 +3,7 @@
 > 本文档写给后续接手本项目的 AI / 开发者。它记录项目结构、构建方式、模块契约、数据落盘位置、
 > 真机部署经验和已知技术债。**当前功能已由用户确认可用；除明确要求外，不要为了“整洁”顺手重构模块行为。**
 >
-> - 对应代码版本：v2.2（build 25），Bundle ID：`com.vct.glassforslabs`
+> - 对应代码版本：v2.3（build 26），Bundle ID：`com.vct.glassforslabs`
 > - 最低系统：iOS 26.0（arm64，仅 iPhone）
 > - 许可证：GPL-3.0-or-later
 > - 代码规模：Sources 约 1.3 万行（SwiftUI + Objective-C）
@@ -18,7 +18,7 @@
 2. 改写目标 App 本地配置（plist / JSON / MMKV / NSKeyedArchiver / 自定义二进制）；
 3. 启用目标 App 自身已有的液态玻璃界面样式。
 
-代码包含 15 个模块入口（14 个 `ModuleKind`，B 站拆成国内/国际两个），当前界面显示全部 15 个：
+代码包含 18 个模块入口（17 个 `ModuleKind`，B 站拆成国内/国际两个），当前界面与批量操作显示其中 16 个；`messenger`（Messenger）与 `spotify`（Spotify）暂未产生效果，自 v2.3 起通过 `AppModule.hiddenIDs` 隐藏，源码、注册、图标与备份逻辑全部保留，后续恢复时从隐藏名单移除即可：
 
 | moduleID | App | Bundle ID |
 | --- | --- | --- |
@@ -33,12 +33,15 @@
 | `biliIntl` | bilibili（国际版） | `com.bilibili.inter` |
 | `dp` | 大众点评 | `com.dianping.dpscope` |
 | `xhs` | 小红书 | `com.xingin.discover` |
-| `tiktok` | TikTok | `com.zhiliaoapp.musically` |
+| `tiktok` | TikTok（全球版 / 亚太版） | `com.zhiliaoapp.musically`、`com.ss.iphone.ugc.Ame` |
 | `facebook` | Facebook | `com.facebook.Facebook` |
+| `messenger` | Messenger | `com.facebook.Messenger` |
 | `instagram` | Instagram | `com.burbn.instagram` |
 | `youtube` | YouTube | `com.google.ios.youtube` |
+| `tencentvideo` | 腾讯视频 | `com.tencent.live4iphone` |
+| `spotify` | Spotify | `com.spotify.client` |
 
-按用户要求，拼多多、美团未纳入（`ZBStores.h` 有注明）。
+按用户要求，拼多多、美团未纳入（`ZBStores.h` 有注明）。`messenger` 与 `spotify` 的模块定义仍在 `allModules` 中，但不在 `AppModule.all` 中。
 
 ### 使用侧硬约束（会直接影响用户）
 
@@ -76,14 +79,14 @@ zsh scripts/build.sh
 4. 组装 app：`Resources/Info.plist`、`OpenSourceNotice.txt`、`LICENSE`、`AppLogo.png`；把 `Resources/AppIcons/*.png` 复制为 `ModuleIcon_<文件名>.png`；用 `actool` 编译 `Resources/AppIcon.icon`（要求生成 `Assets.car`）；复制 XHS profile、`AnimationManifest.json`、`NativeIconManifest.json`、`TabbarAnimation/`；合并图标信息到 Info.plist。
 5. ad-hoc 签名：默认用空的 `Resources/ZhiBanGlass.entitlements`（不含 App Groups；可用 `ZB_ENTITLEMENTS=/path/to/plist` 覆盖），然后打包。
 
-产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.2.ipa`，约 7.8 MB）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
+产物位置：仓库**上一级目录** `../直板也要玻璃_<CFBundleShortVersionString>.ipa`（当前即 `/Users/Vincent/Desktop/LiquidGlassApp/直板也要玻璃_2.3.ipa`）；CI 用环境变量 `ZB_OUT` 改写输出到 `artifacts/GlassForSlabs.ipa`。
 
 ### 版本号
 
 手动改 `Resources/Info.plist`：
 
-- `CFBundleShortVersionString`：当前 `2.2`
-- `CFBundleVersion`：当前 `25`
+- `CFBundleShortVersionString`：当前 `2.3`
+- `CFBundleVersion`：当前 `26`
 
 升级版本时两处一起改（脚本用前者命名 IPA，不自动递增）。
 
@@ -156,10 +159,12 @@ GlassForSlabs/
         ├── ExptStore.h/.m              # 微信实验缓存备份读写
         ├── WCLabExptEngine.h/.m        # 微信实验缓存引擎（WCLab 上游，1142 行）
         ├── WBABStore.h/.m              # 微博 WBAB2 实验表（WBDuoGlass 上游，737 行）
-        ├── ZBQQStore.m / ZBWeChatStore.m / ZBWeComStore.m / ZBXStore.m / ZBJDStore.m
+        ├── ZBQQStore.m / ZBWeChatStore.m / ZBWeComStore.m / ZBXStore.m / ZBXFeatureArchive.h/.m / ZBJDStore.m
         ├── ZBWeiboStore.m / ZBTaobaoStore.m / ZBBiliStore.m / ZBDPStore.m
         ├── ZBXHSStore.m / ZBTikTokStore.m / TikTokCodec.h/.m
-        ├── ZBFacebookStore.m / ZBInstagramStore.m / ZBYouTubeStore.m
+        ├── ZBFacebookStore.m / ZBMessengerStore.m / ZBInstagramStore.m / ZBYouTubeStore.m
+        ├── ZBTencentVideoStore.m      # 腾讯视频折叠屏身份覆盖（9.05.10）
+        ├── ZBSpotifyStore.m           # Spotify 9.2.10 RC 调研与实验性底栏玻璃注入
         ├── Vendor/Zstd/                 # facebook/zstd 1.5.7 单文件静态库（BSD，含 LICENSE）
         └── ZBTikTokStore.m、ZBFacebookStore.m、ZBInstagramStore.m、ZBYouTubeStore.m 为 v2.2 新增/改动较大的模块
 ```
@@ -195,7 +200,7 @@ SwiftUI（RootView / ModuleDetailView）
 | --- | --- |
 | `inspect` | 只读检查当前状态，`ZBResult.info["enabled"]` 表示是否已开启（约定，影响 UI 开关回显与 `ZBEnabled_<id>` 写入） |
 | `enable` | 写入开启配置；有变体的模块使用 `ctx.variant`（小红书模式、Instagram 样式），账号模块使用 `ctx.account`（Instagram） |
-| `disable` | 「关闭但不还原备份」；仅 `supportsDisable:YES` 的模块可用（目前注册为 YES：qq/wechat/x/jd/weibo/taobao/wecom/xhs/tiktok/facebook/instagram/youtube；bili/biliIntl/dp 为 NO） |
+| `disable` | 「关闭但不还原备份」；仅 `supportsDisable:YES` 的模块可用（目前注册为 YES：qq/wechat/x/jd/weibo/taobao/wecom/xhs/tiktok/facebook/instagram/youtube/tencentvideo；bili/biliIntl/dp 为 NO） |
 | `restore` | 还原到首次操作前保存的原始状态；找不到备份时各 store 自行兜底或报错 |
 
 关闭开关时的逻辑（`AppState.setToggle`）：先执行 `.restore`；失败后若 `ISBModuleRegistry.supportsDisable(moduleID)` 为真，再执行 `.disable`。
@@ -225,8 +230,10 @@ SwiftUI（RootView / ModuleDetailView）
   - bili/biliIntl：要求 `ctx.bundleID` 非空，inspect / enable / disable=restore / restore；
   - dp：disable 与 restore 都走 `restoreLog:`；
   - xhs：enable 走 `applyMode:ctx.variant`，disable 走 `disableLog:`（无备份时兜底关闭），restore 走 `restoreLog:`；
-  - tiktok：标准四连，enable/disable 走 `setEnabled:`，restore 走 `restoreLog:`；
-  - facebook：标准四连；instagram：按 `ctx.variant` 选样式（0→2，1→1），按 `ctx.account` 指定账号；youtube：标准四连；
+  - tiktok：标准四连，enable/disable 走 `setEnabled:bundle:log:`，restore 走 `restoreLog:bundle:`；按 `ctx.bundleID` 或当前已安装版本解析包名；
+  - x：按 `ctx.account` 指定 X 账号（为空时由 store 选当前登录/首个可读账号），四连映射 `inspectLog:account:` / `setEnabled:account:log:` / `restoreLog:account:`；
+  - facebook：标准四连；instagram：按 `ctx.variant` 选样式（0→2，1→1），按 `ctx.account` 指定账号；youtube：标准四连；tencentvideo：标准四连（disable 移除覆盖键）；
+  - spotify：inspect 走 `probeLog:`（只读扫描导出报告并返回 `enabled` = 当前 RC 是否已注入）；enable 走 `setEnabled:YES`（实验性注入）；restore 与 disable 均走 `restoreLog:` / `setEnabled:NO`（按备份还原）；`supportsDisable:NO`。
   - wecom：标准四连，但关闭时 Swift 先走 restore，无备份才 disable 追加 1。
 
 ### 4.4 ZBBackend 与文件/权限原语
@@ -280,10 +287,12 @@ SwiftUI（RootView / ModuleDetailView）
 - 还原前校验容器；health 检查校验 CRC 与 actualSize。
 - 已删除旧的 `ZB_WECOM_TEST` 调试入口、`runCommand:` 和探针代码。关闭时若 Swift 先走 restore 失败且 supportsDisable=YES 才走 disable（追加 1）。
 
-### x（`ZBXStore.m`）
-- 目标：`Documents/com.twitter.TFSFeatureSwitches.config`（NSKeyedArchiver 归档）。按 `app.featureswitches.4.<accountID>` 读改写 `overrideConfig.values.ios_liquid_glass_redesign_enabled = true`，另写 `dummy_test1` 校验标记；按 X 12.52 读取链，override 优先级高于服务端 config 与内嵌默认值；只开主开关，不启 quick composer / post zoom 等子开关。
-- `Library/Preferences/com.atebits.Tweetie2.plist` 的 `T1LiquidGlassRedesignPersistedGate` 仅兼容 12.51 及更早，12.52 不再读取。
-- 按账号独立判断；备份 `Documents/Backups/X`。
+### x（`ZBXStore.m` + `ZBXFeatureArchive.h/.m`，移植自 GlassAssistant 2.1.0 build 36）
+- 目标：`Documents/com.twitter.TFSFeatureSwitches.config` 下的 NSKeyedArchiver 归档 `app.featureswitches.4.<accountID>`。按账号改写 `overrideConfig.values`：开启时写入七项布尔灰度——主开关 `ios_liquid_glass_redesign_enabled`、`ios_liquid_glass_redesign_quick_composer_enabled`、`ios_liquid_glass_post_zoom_enabled`、`ios_liquid_glass_coverage_scroll_steps_enabled`、`ios_jetfuel_liquid_glass_enabled`、官方高光入口条件 `ios_liquid_glass_tab_bar_no_highlights_enabled` 与 `ios_liquid_glass_tab_bar_highlights_setting_enabled`——以及兼容字符串 `dummy_test1`，保留其他覆盖项与服务端配置；关闭时主开关写 false 并把其余管理字段恢复到原始值。
+- 当前登录账号（`prefs.currentAccountID`）额外同步 `Library/Preferences/com.atebits.Tweetie2.plist` 的 `T1LiquidGlassRedesignPersistedGate` 与 `LiquidGlassTabBarHighlightsEnabled`：首次为当前账号操作、从关闭开启或偏好缺失时，`LiquidGlassTabBarHighlightsEnabled` 初始化为布尔 **false**（只开放官方高光入口，Highlight selected tab 默认关闭，用户可在 X「设置和隐私 → 外观」开启；补齐已开启配置时保留用户选择）。为其他账号预设时只改归档，不改偏好文件。
+- 检查结果：`enabled` = 主开关与兼容字符串；`configurationReady` 另外要求七项覆盖与字符串全部就绪；`highlightsEnabled` 仅对当前账号报告本机高光偏好；`localSettingsReady` 要求当前账号的偏好布尔与 gate 均已就绪。详情页支持账号选择，并在启用但配置/本地设置未就绪时显示「补齐液态玻璃配置 / 同步启动设置」按钮（重新执行 enable）。
+- 备份：`Documents/Backups/X/OriginalSettings/<sha256(container/account)>.plist` 按字段保存首次基线（`archive` / `highlightsArchive` / `extensionsArchive` + gate 与高亮偏好快照），每次操作另存 `History/<UUID>/OriginalFiles.plist`；兼容迁移本项目旧版 `Backups/X/<account>/OriginalFiles.plist`。写前并发校验、写后回读，第二文件失败回滚两文件。
+- 关闭/恢复按字段还原并保留其他配置的后续变化（本模块 `supportsDisable:YES`，开关关闭先走 restore，无备份再走 disable）。
 
 ### jd（`ZBJDStore.m`）
 - 同时写三处（适配京东 16.2.50 / 玻璃助手 1.5.6 模型）：
@@ -337,11 +346,19 @@ SwiftUI（RootView / ModuleDetailView）
 - 归档兼容 `bplist00` 与 `ttzip 01 + Zstandard` 两种封装（`TikTokCodec` + 内置 zstd 1.5.7 单文件库）；只改目标布尔键并保留其他实验与共享对象。
 - 零登记索引（`__metadata` 登记长度为 0 且 keys 为空）按 `.cleared` 处理，保持 chunk / `__metadata` 原样，不要求 groupPlaceholder；检查同时比较 startup/settings/groupData 的 `main` 与 `nonFullscreen`。
 - 备份：`Documents/Backups/TikTok/<容器 UUID>/`（含 `settingsBlob` 基线；旧备份缺该字段时自动补建）；兼容旧版遗留 `Backups/TikTok/*.orig` 清理。写入前核对、写后回读校验、失败回滚覆盖 settings。
-- 48.3.0 真机（iPhone 17 Pro / iOS 27.3.1）已验证检查→开启→退出重开生效→关闭→还原；旧探针代码与 `Resources/TikTokAB/*.bin` 已在 2.1 删除，`AppState.init` 启动时仍会清理旧 `Documents/TTProbe` 残留。
+- 包名：`com.zhiliaoapp.musically`（全球版）与 `com.ss.iphone.ugc.Ame`（亚太版）同逻辑；store 按传入包名或当前已安装版本自动解析，基线、事务记录与旧版恢复均使用当前包名。同时安装两个版本时优先全球版并在日志提示。
+- 48.3.0 真机（iPhone 17 Pro / iOS 27.3.1）已验证检查→开启→退出重开生效→关闭→还原（全球版）；亚太版包名待真机验证；旧探针代码与 `Resources/TikTokAB/*.bin` 已在 2.1 删除，`AppState.init` 启动时仍会清理旧 `Documents/TTProbe` 残留。
 
 ### facebook（`ZBFacebookStore.m`，785 行）
 - 移植自 GlassAssistant 2.0.0 / 2.1.0（`FacebookGlassStore` / `FacebookOverrides`）；自动识别 `group.com.facebook.Facebook` 共享 AppGroup 容器与 adminMc 映射，只合并 `mobileconfig/mc_overrides.json` 中组 `80843:fbios_navigation_floating_tab_bar` 的参数 0（`enable_floating_tab_bar_infra`）与 139（`use_native_tab_bar`），开启写 true、关闭写 false。
 - 备份：`Documents/Backups/Facebook/OriginalOverrides/`（首次基线）+ `History/`（每次操作）；写前并发校验、写后回读回滚。带 Home 键设备仍受 Facebook 自身设备判断限制。
+
+### messenger（`ZBMessengerStore.m`）
+- 移植自 GlassAssistant 2.1.0（`MessengerGlassStore` / `MessengerOverrides`）并扩展：自动识别 `group.com.facebook.Messenger` 共享 AppGroup 容器（优先目录属性/系统元数据，读不到时按配置结构兜底，唯一未知容器按排除法）。管理两组参数：`102680:mios_liquid_glass` 的 `176: floating_tab_bar_interactions`，以及 `125966:m4ios_floating_tab_bar` 的 `0: enabled=true`、`1: hide_tab_titles=true`、`14: disable_rasterization=false`、`15: disable_visual_effect_view=false`（覆盖模型支持按参数目标值 targets，缺省 true，状态与幂等判断按目标值比较）。
+- 双通道写入：(1) `mobileconfig/mc_overrides.json` 根目录与每个 `<数字ID>.data/mc_overrides.json`（Messenger 592 实测会读取覆盖文件）；(2) Messenger 592 的 mobileconfig 为 v4 主表：`<数字ID>.data/latest.idx` 指向 `<rev>.mctable`（flatbuffer，容器头 `3cf10108` + 小端总长，body 内 field 1 为 bool 向量、bit7 为值），`params_map_v4_u*.txt` 记录 `(configID, paramID, type, slot)`，按映射定位目标 bool 槽位后只改位值；写前并发校验、写后回读，失败回滚覆盖与主表。写入成功后对当前主表与 `latest.idx` 设 `chmod 0444 + UF_IMMUTABLE` 冻结，防止服务端同步覆盖；关闭/恢复时解冻。
+- 备份：`Documents/Backups/Messenger/OriginalOverrides/<容器UUID>.plist`（format 3：`targets` 按覆盖文件路径记录首次基线 existed/data，`tables` 按主表相对路径保存完整原表与槽位原字节；兼容旧 format 1/2 并自动升级）+ `History/<UUID>/`（覆盖文件原数据、主表原文件与操作记录）。作用于当前安装的全部账号。
+- 真机验证（Messenger 592.0.0）：关闭状态下悬浮底栏为实心深灰胶囊；开启后冷启动，`125966` 的视觉特效视图与光栅化开关使底栏变为可透视、带模糊的玻璃胶囊。覆盖文件里 `hide_tab_titles=false` 的探针可使底栏显示文字标题（据此确认客户端读取本地覆盖；验证后已移除探针，默认保持仅图标）。须先完全退出 Messenger 再操作，完成后重新打开。
+- 检查/操作时会把映射、当前覆盖、主表状态（符合目标槽位数）、Messenger 偏好与数据容器浅层目录导出到本 App `Documents/MessengerDiag/` 便于排查；应用包 Info.plist/二进制受 hotd0g 路径限制无法读取（只支持 `/private/var/mobile` 下路径）。
 
 ### instagram（`ZBInstagramStore.m`，976 行）
 - 移植自 GlassAssistant 2.0.0 / 2.1.0（`InstagramGlassStore` / `InstagramConfiguration` / `InstagramOverrides`）；识别 `group.com.burbn.instagram` 共享容器与 `Documents/mobileconfig/<账号>.data/mc_overrides.json`，按账号合并组 `98398:ig_ios_igds_lucent_m1` 的参数 1（`tab_bar_style`）：2=系统原生（默认，variant 0）、1=Instagram 自制（variant 1）、0=关闭。
@@ -352,6 +369,24 @@ SwiftUI（RootView / ModuleDetailView）
 - 按 YouTube 21.51.1 实现：定位 `Library/Application Support/com.youtube.AppScoped.BlobStore/[coldConfigGroup]data`（NSKeyedArchiver 归档的 YTColdConfig protobuf），仅替换 `experimentFlags` 字段中的 `enableLiquidGlassEffect`（0x2ba0165，写 true）与 `liquidGlassEffectStyle`（0x2ba0166，写 2=clear）；其余字段与 hash 文件不动、不冻结。
 - 生效范围：YTFrostedGlassView 等毛玻璃组件（播放器控制栏、迷你播放器、广告 CTA 等）；首页底栏 `YTPivotBarView` 为自绘 `UIBlurEffect`，不读取这两个标志，本次不生效（底栏逆向结论见会话记录，后续适配再继续）。
 - 备份：`Documents/Backups/YouTube/state.plist` + `original_data.archive`；写入后回读校验、失败回滚。
+
+### tencentvideo（`ZBTencentVideoStore.m`）
+- 按腾讯视频 9.05.10 / build 25345 静态分析实现：`QLTabBarWrapperView kmmTabBarView` 与 `KMMTabBarManager getTabbarView` 以 `isIPhoneDuo` 为门控，为真时挂载系统 `UITabBarController.tabBar`（iOS 26+ 自动呈现液态玻璃）；`UIDevice isFoldableIPhone` 会读取 NSUserDefaults 键 `iOS_folable_iphone_platform_str`（原文拼写如此）并与当前设备 `hw.machine`（`ql_platform`）比较，匹配即判定为折叠屏 iPhone。
+- 写入目标：`Library/Preferences/com.tencent.live4iphone.plist`，键值写成当前设备 `hw.machine`；结果在目标进程内用 `dispatch_once` 缓存，必须完全退出并重启腾讯视频。`disable` 移除覆盖键，`restore` 按首次基线恢复（原值或移除）。开启时用 `ZBSetFrozen` 冻结偏好文件防腾讯视频写回覆盖，关闭/还原时解冻；inspect 报告 `locked` 状态。锁定期间腾讯视频其他偏好的保存可能失败。
+- 备份：`Documents/Backups/TencentVideo/state.plist`（绑定容器，容器变化归档到 `stale-<时间戳>/`）+ `OriginalPreferences.plist`；写前复核、写后回读、失败回滚。
+- 副作用：整机伪装为 iPhone Duo，会触发 133+ 处折叠屏适配并显式禁用 `QLHomeChannel2025TabManager` 实验（`exp disable: iPhoneDuo`）；App 更新可能改动该判断键。
+
+### spotify（`ZBSpotifyStore.m`，约 1350 行）
+- 按 Spotify 9.2.10（`com.spotify.client`，build 921003040）实现，定位容器 + `group.com.spotify.client.*` App Group 容器。
+- `inspect` / `probeLog:`：只读扫描容器文件，搜索 `is_liquid_glass_tab_bar_enabled`、`ios-navigationui-tabbar-impl`、`GranularConfiguration` 等标记词，把报告 `report.txt`、清单 `listing.tsv`、命中样本 `samples/` 导出到本 App `Documents/SpotifyProbe/`，并输出当前 RC 注入状态（`info["enabled"]`）与各 RC/缓存/偏好文件的目标条目状态。
+- `enable` / `injectLog:`：实验性写入，先为每个将被修改的文件保存原始字节到 `Documents/SpotifyProbe/rc_backup/` 并在 `manifest.plist` 记录 `relPath / backupName / originalSHA256 / originalSize`，再写 `ios-navigationui-tabbar-impl.is_liquid_glass_tab_bar_enabled = true`：
+  1. `Library/Application Support/remote-config/auth` 与 `unauth` 下的 GranularConfiguration 文本/二进制文件（按 GranularConfiguration 解析，追加或替换 bool 条目，保留其他条目与顶层字段）；
+  2. `Library/Application Support/PersistentCache/Users/<uid>/properties.bin`（同为 GranularConfiguration 时同样注入）；
+  3. `Library/Caches/com.spotify.client/nsurlcache/fsCachedData` 中保存的 remote-config `ResolveResponse` 响应体（覆盖启动时从 NSURLCache 构建配置的读取路径）；
+  4. `Library/Preferences/com.spotify.client.plist` 追加同名偏好键（实验性验证 UserDefaults 属性提供者路径）。
+  每处写入后回读校验，失败用该文件备份回滚；manifest 绑定当前容器，容器变化时重置基线。至少一个 RC 文件或缓存响应被修改才返回成功。
+- `restoreLog:`：按 manifest 逐文件回写备份并核对 SHA256；容器变化时拒绝还原但保留备份；关闭开关时 Swift 先走 restore，失败不再 disable（`supportsDisable:NO`）。
+- 注意：注入结果可能被 Spotify 联网后重新拉取的 RC 覆盖；备份位于 `Documents/SpotifyProbe/rc_backup/`（不在 `Documents/Backups/`，不参与 BackupStore 云盘镜像）。
 
 ---
 
@@ -364,7 +399,8 @@ SwiftUI（RootView / ModuleDetailView）
 | `Backups/QQ` | QQ | 按账号状态 |
 | `Backups/WeChat` | 微信 | 首次操作快照 |
 | `Backups/WeCom/state.plist` | 企业微信 | 单份基线，绑定容器；归档为 `state-stale-*.plist` |
-| `Backups/X` | X | 按账号 |
+| `Backups/X/OriginalSettings/` + `History/` | X | 按账号与字段保存基线（兼容旧版 `Backups/X/<账号>/OriginalFiles.plist`） |
+| `Backups/Messenger/OriginalOverrides/` + `History/` | Messenger | 按共享容器保存底栏覆盖基线与历史 |
 | `Backups/JD/OriginalSettings-<md5>.plist` | 京东 | 恢复首次保存字段 |
 | `Backups/WBDuoGlass/<时间戳>` | 微博 | 上游命名，另有 UserDefaults 快照 |
 | `Backups/Taobao/manifest.plist` | 淘宝 | 完整备份 |
@@ -374,6 +410,8 @@ SwiftUI（RootView / ModuleDetailView）
 | `Backups/Facebook/OriginalOverrides/` + `History/` | Facebook | 首次基线按账号/文件保存，每次操作另存历史 |
 | `Backups/Instagram/OriginalOverrides/` + `History/` | Instagram | 按账号保存底栏覆盖基线与历史 |
 | `Backups/YouTube/state.plist` + `original_data.archive` | YouTube | 首次操作基线 |
+| `Backups/TencentVideo/state.plist` + `OriginalPreferences.plist` | 腾讯视频 | 首次操作基线，绑定容器；容器变化归档到 `stale-<时间戳>/` |
+| `SpotifyProbe/rc_backup/manifest.plist` + `.bak` | Spotify | 不在 `Backups/` 下；按容器记录被注入文件原始字节与 SHA256，供还原 |
 | 目标 App 内 `Library/Preferences/dd_core_data.glassbackup.plist` | B 站 | 存在目标 App 容器而非本 App |
 
 注意：`ISBContext.backupDir` 会生成小写 `Backups/<moduleID>`（如 `Backups/wecom`），与实际 `WeCom` 不一致；新增代码请继续使用各 store 现有的 `ZBBackupDir(@"…")` 常量，不要混用。
@@ -437,7 +475,7 @@ SwiftUI（RootView / ModuleDetailView）
 
 1. **TikTok 恢复写入（48.3.0 已验证）与新增模块**
    - v2.2 已由只读占位恢复为完整写入（SQLite 三记录事务 + chunk/元数据同步 + settings 缓存同步），48.3.0 真机检查→开启→关闭→还原已由用户确认通过；旧探针与 `Resources/TikTokAB/*.bin` 仍保持删除，`AppState.init` 启动时仍清理旧 `Documents/TTProbe`。
-   - Facebook / Instagram / YouTube 写入模型移植自 GlassAssistant 2.0.0 / 2.1.0；YouTube 仅影响播放器控制栏等毛玻璃组件，首页底栏因自绘 UIBlurEffect 暂不生效。
+   - Facebook / Instagram / YouTube / Messenger 写入模型与 X 12.53 七项灰度/官方高光入口移植自 GlassAssistant 2.0.0 / 2.1.0（build 36）；YouTube 仅影响播放器控制栏等毛玻璃组件，首页底栏因自绘 UIBlurEffect 暂不生效。
    - 备份持久化依赖 hotd0g 对 iCloud 云盘的写权限（`ZBCloudDriveGrant`），尚未真机实测；失败时页面会显示原因，导出/导入备份包不依赖该权限。
 2. **小红书防回写 / 机型识别（已加强，仍需真机长期验证）**
    - 早期版本的锁定（`ZBSetFrozen`）会阻塞小红书以 `O_RDWR` 打开 MMKV，导致配置加载失败、开启后反而不生效；当前已改为写入后保持可读写，并在启动/检查/写入前解除旧版本锁定。
@@ -473,8 +511,8 @@ SwiftUI（RootView / ModuleDetailView）
 ### 9.3 文案 / 版本 / 调试残留
 
 12. **版本号和文案硬编码**
-    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.2（build 25）。v2.2 起 FAQ 自查页改为面向普通用户的简短步骤，突出「Bundle ID 按证书选择」提示（共享证书导致无法访问时改成证书对应的包名），详细诊断只写入导出的错误报告。
-    - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.3.0、Facebook 591.0.0、Instagram 459.1.0、YouTube 21.51.1、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
+    - AboutView 页脚已改为从 `Bundle.main` 读取版本；但 FAQ/README/Models 中静态文案仍需要手工与 README、Info.plist 同步。当前版本 2.3（build 26）。v2.3 起 Messenger 与 Spotify 从界面隐藏（`AppModule.hiddenIDs`），保留源码与注册。v2.2 起 FAQ 自查页改为面向普通用户的简短步骤，突出「Bundle ID 按证书选择」提示（共享证书导致无法访问时改成证书对应的包名），详细诊断只写入导出的错误报告。
+    - 目标 App 版本/机型假设写死在各 store：QQ 9.3.95（需 iOS 27+ 非 SE）、X 12.52、京东 16.2.50、微博 16.12.1、小红书 9.59.1、TikTok 48.3.0、Facebook 591.0.0、Instagram 459.1.0、YouTube 21.51.1、腾讯视频 9.05.10、B站机型兼容项 `iPhone19,4` / `999999` 等。目标 App 更新时需重新核对二进制与配置结构。
 13. **调试入口残留**：`AppState.init` 的 `-zb-selftest`、`-zb-off` 启动参数仍在正式构建中（`Models.swift:236-258`）。历史上还曾有 `ZB_WECOM_TEST`、`runCommand:`、`ZBFeishuStore`，已在 2.7 删除；扫描时 `build/obj` 里出现过陈旧 `ExptInsert.o`，现已在 `build.sh` 中通过 `rm -f "$BUILD"/obj/*.o` 修复（当前 build/obj 仅剩 25 个正常 .o）。
 14. **构建脚本抑制警告**：`scripts/build.sh:26` 使用 `-Wno-deprecated-declarations -Wno-arc-performSelector-leaks -Wno-format`，会掩盖格式串/ARC/废弃 API 问题；`Hotd0gShim.m` 大量使用 KVC（`valueForKey:@"scope"` 等）与 `performSelector:`，属于私有/脆弱用法，系统更新可能失效。
 15. **大文件与硬编码**：`Hotd0gShim.m`（1349 行）、`WCLabExptEngine.m`（1142 行）、`ZBTikTokStore.m`（1125 行）、`ZBInstagramStore.m`（1008 行）、`ZBYouTubeStore.m`（854 行）、`ZBXHSStore.m`（796 行）、`ZBFacebookStore.m`（785 行）、`WBABStore.m`（737 行）、`ZBJDStore.m`（608 行）、`AboutView.swift`（510 行）是主要复杂度集中区；`ZBStores.h` 里还有“拼多多/美团不纳入”的注释约束。

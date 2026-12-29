@@ -13,27 +13,18 @@ struct WhatsNewView: View {
         let detail: String
     }
 
-    /// 本版本新增内容（v2.2，下次发版时同步更新）。
+    /// 本版本新增内容（v2.3，下次发版时同步更新）。
     /// 顺序：新增应用 → 问题修复 → 新增功能。
     private let features: [Feature] = [
+        Feature(id: "tencentvideo", icon: "play.tv.fill",
+                title: "新增 腾讯视频",
+                detail: "让腾讯视频启用系统原生液态玻璃底栏。界面适配问题较多，部分页面可能出现布局或功能异常，请谨慎开启；关闭开关即可还原。"),
+        Feature(id: "x", icon: "xmark",
+                title: "X 支持更多玻璃效果",
+                detail: "适配 X 12.53，按账号开启七项液态玻璃效果；官方高光入口已开放，高光本身默认关闭，可在 X 的「设置和隐私 → 外观」中开启。"),
         Feature(id: "tiktok", icon: "music.note",
-                title: "TikTok 恢复写入",
-                detail: "支持 TikTok 48.3.0，同步底栏配置与启动快照，检查、开启和还原都可以使用。"),
-        Feature(id: "facebook", icon: "person.2.fill",
-                title: "新增 Facebook",
-                detail: "开启系统原生玻璃底栏，作用于当前安装的全部账号。"),
-        Feature(id: "instagram", icon: "camera.fill",
-                title: "新增 Instagram",
-                detail: "按账号设置玻璃底栏，可选系统原生样式或 Instagram 样式。"),
-        Feature(id: "youtube", icon: "play.rectangle.fill",
-                title: "新增 YouTube",
-                detail: "开启播放器控制栏、迷你播放器等毛玻璃效果；首页底部导航暂不支持。"),
-        Feature(id: "faq", icon: "checklist",
-                title: "问题自查更好懂",
-                detail: "去掉专业术语，直接告诉你每一步怎么做；共享证书无法访问时会提示把 Bundle ID 改成证书对应的包名。"),
-        Feature(id: "report", icon: "doc.text",
-                title: "错误报告更完整",
-                detail: "自查页只保留关键步骤，详细检测结果和操作日志统一写进导出的错误报告。")
+                title: "TikTok 支持亚太版",
+                detail: "除全球版外，亚太版 TikTok 也可以检查、开启和还原底栏液态玻璃。")
     ]
 
     var body: some View {
